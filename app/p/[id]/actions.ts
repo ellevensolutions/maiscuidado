@@ -1,0 +1,204 @@
+"use server";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { requireMember } from "@/lib/access";
+import { fromLocalInput } from "@/lib/dates";
+import { notifyAppointmentChange } from "@/lib/notify";
+import type { AppointmentKind, AppointmentStatus, MemberRole } from "@/lib/types";
+
+const str = (fd: FormData, k: string) => {
+  const v = String(fd.get(k) ?? "").trim();
+  return v.length ? v : null;
+};
+function fail(path: string, msg: string): never {
+  redirect(`${path}?erro=${encodeURIComponent(msg)}`);
+}
+
+/* ----------------------------- Ficha do paciente ----------------------------- */
+
+export async function updatePatient(patientId: string, fd: FormData) {
+  const { supabase, full } = await requireMember(patientId);
+  if (!full) fail(`/p/${patientId}`, "Sem permissão.");
+  const full_name = str(fd, "full_name");
+  if (!full_name) fail(`/p/${patientId}/ficha`, "Informe o nome.");
+  const { error } = await supabase
+    .from("patients")
+    .update({
+      full_name,
+      birth_date: str(fd, "birth_date"),
+      blood_type: str(fd, "blood_type"),
+      allergies: str(fd, "allergies"),
+      chronic_conditions: str(fd, "chronic_conditions"),
+      medications: str(fd, "medications"),
+      health_plan: str(fd, "health_plan"),
+      health_plan_number: str(fd, "health_plan_number"),
+      emergency_notes: str(fd, "emergency_notes"),
+    })
+    .eq("id", patientId);
+  if (error) fail(`/p/${patientId}/ficha`, error.message);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`/p/${patientId}`);
+}
+
+/* --------------------------------- Agenda --------------------------------- */
+
+export async function saveAppointment(patientId: string, apptId: string | null, fd: FormData) {
+  const { supabase, user, full } = await requireMember(patientId);
+  const back = apptId ? `/p/${patientId}/agenda/${apptId}/editar` : `/p/${patientId}/agenda/nova`;
+  if (!full) fail(back, "Sem permissão para editar a agenda.");
+
+  const title = str(fd, "title");
+  const starts_at = fromLocalInput(str(fd, "starts_at"));
+  if (!title || !starts_at) fail(back, "Informe o título e a data/hora.");
+
+  // Acompanhante: "" | "user:<uuid>" | "outro"
+  const comp = str(fd, "companion") ?? "";
+  let companion_user_id: string | null = null;
+  let companion_name: string | null = null;
+  if (comp.startsWith("user:")) companion_user_id = comp.slice(5);
+  else if (comp === "outro") companion_name = str(fd, "companion_name");
+
+  const row = {
+    patient_id: patientId,
+    kind: (str(fd, "kind") ?? "consulta") as AppointmentKind,
+    title,
+    specialty: str(fd, "specialty"),
+    professional: str(fd, "professional"),
+    location: str(fd, "location"),
+    starts_at,
+    ends_at: fromLocalInput(str(fd, "ends_at")),
+    status: (str(fd, "status") ?? "agendado") as AppointmentStatus,
+    companion_user_id,
+    companion_name,
+    preparation: str(fd, "preparation"),
+    summary: str(fd, "summary"),
+    next_steps: str(fd, "next_steps"),
+  };
+
+  if (!apptId) {
+    const { data, error } = await supabase.from("appointments").insert(row).select().single();
+    if (error || !data) fail(back, error?.message ?? "Erro ao salvar.");
+    await notifyAppointmentChange(data, user.id, "created");
+    revalidatePath(`/p/${patientId}`, "layout");
+    redirect(`/p/${patientId}/agenda/${data.id}`);
+  }
+
+  const { data: before } = await supabase
+    .from("appointments")
+    .select("starts_at, location, status, companion_user_id")
+    .eq("id", apptId)
+    .single();
+  const { data, error } = await supabase.from("appointments").update(row).eq("id", apptId).select().single();
+  if (error || !data) fail(back, error?.message ?? "Erro ao salvar.");
+
+  if (before) {
+    const scheduleChanged =
+      new Date(before.starts_at).getTime() !== new Date(data.starts_at).getTime() ||
+      before.location !== data.location ||
+      (before.status !== data.status && data.status === "cancelado");
+    if (scheduleChanged) await notifyAppointmentChange(data, user.id, "updated");
+    if (data.companion_user_id && data.companion_user_id !== before.companion_user_id && !scheduleChanged) {
+      await notifyAppointmentChange(data, user.id, "companion");
+    }
+  }
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`/p/${patientId}/agenda/${apptId}`);
+}
+
+export async function setAppointmentStatus(patientId: string, apptId: string, status: AppointmentStatus) {
+  const { supabase, full } = await requireMember(patientId);
+  if (!full) return;
+  await supabase.from("appointments").update({ status }).eq("id", apptId);
+  revalidatePath(`/p/${patientId}`, "layout");
+}
+
+export async function deleteAppointment(patientId: string, apptId: string) {
+  const { supabase, full } = await requireMember(patientId);
+  if (!full) return;
+  await supabase.from("appointments").delete().eq("id", apptId);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`/p/${patientId}/agenda`);
+}
+
+/* ------------------------------ Anotações ------------------------------ */
+
+export async function addEntry(patientId: string, apptId: string, fd: FormData) {
+  const { supabase, user } = await requireMember(patientId);
+  const body = str(fd, "body");
+  if (!body) return;
+  const { error } = await supabase
+    .from("appointment_entries")
+    .insert({ appointment_id: apptId, patient_id: patientId, author_id: user.id, body });
+  if (error) fail(`/p/${patientId}/agenda/${apptId}`, error.message);
+  revalidatePath(`/p/${patientId}/agenda/${apptId}`);
+}
+
+export async function deleteEntry(patientId: string, apptId: string, entryId: string) {
+  const { supabase } = await requireMember(patientId);
+  await supabase.from("appointment_entries").delete().eq("id", entryId);
+  revalidatePath(`/p/${patientId}/agenda/${apptId}`);
+}
+
+/* ------------------------------ Documentos ------------------------------ */
+
+export async function deleteDocument(patientId: string, docId: string, back: string) {
+  const { supabase } = await requireMember(patientId);
+  const { data: doc } = await supabase.from("documents").select("storage_path").eq("id", docId).single();
+  if (doc) {
+    await supabase.storage.from("documents").remove([doc.storage_path]);
+    await supabase.from("documents").delete().eq("id", docId);
+  }
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(back.startsWith(`/p/${patientId}`) ? back : `/p/${patientId}/documentos`);
+}
+
+/* --------------------------- Família e convites --------------------------- */
+
+export async function createInvitation(patientId: string, fd: FormData) {
+  const { supabase, owner } = await requireMember(patientId);
+  const back = `/p/${patientId}/familia`;
+  if (!owner) fail(back, "Somente o administrador pode convidar.");
+  const email = str(fd, "email")?.toLowerCase();
+  const role = (str(fd, "role") ?? "family") as MemberRole;
+  if (!email || role === "owner") fail(back, "Dados do convite inválidos.");
+  const { data, error } = await supabase
+    .from("invitations")
+    .insert({ patient_id: patientId, email, role, relationship: str(fd, "relationship") })
+    .select("token")
+    .single();
+  if (error || !data) fail(back, error?.message ?? "Erro ao criar convite.");
+  revalidatePath(back);
+  redirect(`${back}?convite=${data.token}`);
+}
+
+export async function revokeInvitation(patientId: string, invId: string) {
+  const { supabase, owner } = await requireMember(patientId);
+  if (!owner) return;
+  await supabase.from("invitations").delete().eq("id", invId);
+  revalidatePath(`/p/${patientId}/familia`);
+}
+
+export async function changeMemberRole(patientId: string, userId: string, fd: FormData) {
+  const { supabase, owner, user } = await requireMember(patientId);
+  if (!owner || userId === user.id) return;
+  const role = str(fd, "role") as MemberRole | null;
+  if (!role) return;
+  await supabase.from("patient_members").update({ role }).eq("patient_id", patientId).eq("user_id", userId);
+  revalidatePath(`/p/${patientId}/familia`);
+}
+
+export async function removeMember(patientId: string, userId: string) {
+  const { supabase, owner, user } = await requireMember(patientId);
+  if (!owner && userId !== user.id) return;
+  if (owner && userId === user.id) {
+    const { count } = await supabase
+      .from("patient_members")
+      .select("*", { count: "exact", head: true })
+      .eq("patient_id", patientId)
+      .eq("role", "owner");
+    if ((count ?? 0) <= 1) fail(`/p/${patientId}/familia`, "Defina outro administrador antes de sair.");
+  }
+  await supabase.from("patient_members").delete().eq("patient_id", patientId).eq("user_id", userId);
+  revalidatePath(`/p/${patientId}/familia`);
+  if (userId === user.id) redirect("/");
+}
