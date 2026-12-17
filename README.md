@@ -2,7 +2,7 @@
 
 Web app (PWA) para a família centralizar consultas, exames e documentos de quem precisa de cuidados, com agenda, acompanhante por consulta, perfis com acesso limitado e push notifications no celular.
 
-**Stack:** Next.js 15 (App Router, Server Actions) · Supabase (Auth, Postgres + RLS, Storage) · Web Push (VAPID) · Tailwind 4.
+**Stack:** Next.js 15 (App Router, Server Actions) · Supabase (Auth, Postgres + RLS, Storage) · Web Push (VAPID) · Tailwind 4 · Fly.io (São Paulo).
 
 ## Funcionalidades
 
@@ -32,15 +32,45 @@ As regras ficam no banco (RLS), não só na interface. Estão em `supabase/migra
 1. **Supabase:** crie um projeto e rode `supabase/migrations/0001_init.sql` no SQL Editor (ou `supabase db push`). Isso também cria o bucket privado `documents`.
 2. **E-mail (Resend + Supabase):** verifique o domínio `maiscuidados.app` na Resend (Domains). Em **Authentication > Emails > SMTP Settings**, ative o Custom SMTP: host `smtp.resend.com`, porta `465`, usuário `resend`, senha = API key da Resend, remetente `informativo@maiscuidados.app`.
    Nos templates **Magic Link** e **Confirm signup**, use o assunto `Seu código de acesso ao Mais Cuidados App` e inclua `{{ .Token }}` no corpo. O login usa código de 6 dígitos, que funciona dentro do app instalado no iPhone (onde links abrem fora do app).
-   Em **Authentication > URL Configuration**: Site URL `https://maiscuidados.app` e Redirect URLs `https://maiscuidados.app/auth/callback` e `http://localhost:3000/auth/callback`.
+   Em **Authentication > URL Configuration**: Site URL `https://www.maiscuidados.app` e Redirect URLs `https://www.maiscuidados.app/auth/callback` e `http://localhost:3000/auth/callback`.
 3. **Variáveis:** copie `.env.example` para `.env.local` e gere as chaves de push com `npm run vapid`.
 4. Rode:
    ```bash
    npm install
    npm run dev
    ```
-5. **Deploy (Vercel):** importe o repositório, configure as mesmas variáveis e adicione o domínio `maiscuidados.app` em **Settings > Domains**. Use `NEXT_PUBLIC_APP_URL=https://maiscuidados.app`, porque ele é usado nos links de convite.
-6. **Lembretes:** a rota `/api/cron/reminders` precisa rodar a cada 15 minutos. No plano gratuito da Vercel, o cron só roda 1 vez por dia (`vercel.json`), então use o `supabase/cron.sql` (pg_cron + pg_net), trocando o `CRON_SECRET`.
+5. **Deploy (Fly.io, região São Paulo `gru`):** veja a seção [Deploy no Fly.io](#deploy-no-flyio).
+6. **Lembretes:** a rota `/api/cron/reminders` precisa rodar a cada 15 minutos. Habilite `pg_cron` e `pg_net` (Database > Extensions) e rode `supabase/cron.sql`, trocando `SEU_CRON_SECRET`.
+
+## Deploy no Fly.io
+
+O app roda em São Paulo (`gru`), ao lado do banco do Supabase (`sa-east-1`).
+
+1. Instale e entre no Fly: `brew install flyctl` e `fly auth login`.
+2. Preencha em `fly.toml > [build.args]` a **publishable/anon key** do Supabase e a **VAPID public key**. São valores públicos.
+3. Crie o app sem fazer deploy:
+   ```bash
+   fly launch --copy-config --no-deploy --name maiscuidados --region gru
+   ```
+4. Cadastre os segredos (nunca no repositório):
+   ```bash
+   fly secrets set SUPABASE_SERVICE_ROLE_KEY=... VAPID_PRIVATE_KEY=... CRON_SECRET=...
+   ```
+5. Publique: `fly deploy`. O app fica em `https://maiscuidados.fly.dev`.
+6. Domínio:
+   ```bash
+   fly certs add www.maiscuidados.app
+   fly certs add maiscuidados.app
+   fly ips list
+   ```
+   No DNS do domínio, crie:
+   - `www` → **CNAME** `maiscuidados.fly.dev`
+   - `@` → **A** com o IPv4 e **AAAA** com o IPv6 mostrados por `fly ips list`
+
+   Não apague os registros da Resend. O app redireciona `maiscuidados.app` para `www.maiscuidados.app`.
+7. Confira com `fly certs show www.maiscuidados.app` até aparecer **Ready**.
+
+A cada mudança, rode `fly deploy`. Os logs ficam em `fly logs`.
 
 ## Push no celular
 

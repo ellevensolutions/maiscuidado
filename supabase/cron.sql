@@ -10,7 +10,7 @@ select cron.schedule(
   '*/15 * * * *',
   $$
   select net.http_get(
-    url := 'https://maiscuidados.app/api/cron/reminders',
+    url := 'https://www.maiscuidados.app/api/cron/reminders',
     headers := jsonb_build_object('Authorization', 'Bearer SEU_CRON_SECRET')
   );
   $$

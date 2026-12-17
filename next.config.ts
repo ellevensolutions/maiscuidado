@@ -1,7 +1,19 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   serverExternalPackages: ["web-push"],
+  async redirects() {
+    return [
+      {
+        // maiscuidados.app -> www.maiscuidados.app
+        source: "/:path*",
+        has: [{ type: "host", value: "maiscuidados.app" }],
+        destination: "https://www.maiscuidados.app/:path*",
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     return [
       {
