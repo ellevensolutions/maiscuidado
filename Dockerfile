@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Mais Cuidados — imagem de produção (Next.js standalone) para o Fly.io
+# Mais Cuidados — imagem de produção (Next.js standalone) para o Azure Container Apps
 
 FROM node:22-alpine AS deps
 WORKDIR /app
@@ -9,7 +9,7 @@ RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 FROM node:22-alpine AS build
 WORKDIR /app
 # Variáveis NEXT_PUBLIC_* são embutidas no build (são públicas por natureza).
-# Os valores vêm de [build.args] no fly.toml.
+# Os valores vêm das Variables do repositório (GitHub Actions).
 ARG NEXT_PUBLIC_SUPABASE_URL
 ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
 ARG NEXT_PUBLIC_APP_URL

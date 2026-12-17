@@ -2,7 +2,7 @@
 
 Web app (PWA) para a família centralizar consultas, exames e documentos de quem precisa de cuidados, com agenda, acompanhante por consulta, perfis com acesso limitado e push notifications no celular.
 
-**Stack:** Next.js 15 (App Router, Server Actions) · Supabase (Auth, Postgres + RLS, Storage) · Web Push (VAPID) · Tailwind 4 · Fly.io (São Paulo).
+**Stack:** Next.js 15 (App Router, Server Actions) · Supabase (Auth, Postgres + RLS, Storage) · Web Push (VAPID) · Tailwind 4 · Azure Container Apps (São Paulo).
 
 ## Funcionalidades
 
@@ -39,38 +39,71 @@ As regras ficam no banco (RLS), não só na interface. Estão em `supabase/migra
    npm install
    npm run dev
    ```
-5. **Deploy (Fly.io, região São Paulo `gru`):** veja a seção [Deploy no Fly.io](#deploy-no-flyio).
-6. **Lembretes:** a rota `/api/cron/reminders` precisa rodar a cada 15 minutos. Habilite `pg_cron` e `pg_net` (Database > Extensions) e rode `supabase/cron.sql`, trocando `SEU_CRON_SECRET`.
+5. **Deploy (Azure Container Apps, São Paulo):** veja a seção [Deploy no Azure](#deploy-no-azure).
+6. **Lembretes:** a rota `/api/cron/reminders` roda a cada 30 minutos. Habilite `pg_cron` e `pg_net` (Database > Extensions) e rode `supabase/cron.sql`, trocando `SEU_CRON_SECRET`.
 
-## Deploy no Fly.io
+## Deploy no Azure
 
-O app roda em São Paulo (`gru`), ao lado do banco do Supabase (`sa-east-1`).
+O app roda no **Azure Container Apps em Brazil South (São Paulo)**, ao lado do banco do Supabase. Ele **dorme quando não há uso** (0 réplicas) e acorda sozinho no próximo acesso, com 2–5 s de espera nesse primeiro acesso. Com 0,25 vCPU / 0,5 GiB e uso familiar, o consumo fica dentro da cota gratuita mensal do Azure.
 
-1. Instale e entre no Fly: `brew install flyctl` e `fly auth login`.
-2. Preencha em `fly.toml > [build.args]` a **publishable/anon key** do Supabase e a **VAPID public key**. São valores públicos.
-3. Crie o app sem fazer deploy:
+A imagem fica no **GitHub Container Registry** (grátis) e cada `git push` na `main` publica uma nova versão pelo GitHub Actions (`.github/workflows/deploy.yml`).
+
+### 1. Configuração inicial (uma vez)
+
+1. Instale e entre no Azure CLI: `brew install azure-cli` e `az login`.
+2. Crie um token do GitHub para o Azure baixar a imagem: GitHub > Settings > Developer settings > Personal access tokens (classic) > **read:packages**.
+3. Rode o script, informando os valores pelo terminal (eles não ficam salvos no repositório):
    ```bash
-   fly launch --copy-config --no-deploy --name maiscuidados --region gru
+   export GHCR_TOKEN=... SUPABASE_SERVICE_ROLE_KEY=... VAPID_PRIVATE_KEY=... CRON_SECRET=...
+   export NEXT_PUBLIC_SUPABASE_ANON_KEY=... NEXT_PUBLIC_VAPID_PUBLIC_KEY=...
+   bash infra/azure-setup.sh
    ```
-4. Cadastre os segredos (nunca no repositório):
-   ```bash
-   fly secrets set SUPABASE_SERVICE_ROLE_KEY=... VAPID_PRIVATE_KEY=... CRON_SECRET=...
-   ```
-5. Publique: `fly deploy`. O app fica em `https://maiscuidados.fly.dev`.
-6. Domínio:
-   ```bash
-   fly certs add www.maiscuidados.app
-   fly certs add maiscuidados.app
-   fly ips list
-   ```
-   No DNS do domínio, crie:
-   - `www` → **CNAME** `maiscuidados.fly.dev`
-   - `@` → **A** com o IPv4 e **AAAA** com o IPv6 mostrados por `fly ips list`
+   No final, o script mostra um **JSON** (credencial do deploy) e o **endereço provisório** do app.
 
-   Não apague os registros da Resend. O app redireciona `maiscuidados.app` para `www.maiscuidados.app`.
-7. Confira com `fly certs show www.maiscuidados.app` até aparecer **Ready**.
+### 2. GitHub (uma vez)
 
-A cada mudança, rode `fly deploy`. Os logs ficam em `fly logs`.
+No repositório, em **Settings > Secrets and variables > Actions**:
+
+| Tipo | Nome | Valor |
+|---|---|---|
+| Secret | `AZURE_CREDENTIALS` | o JSON mostrado pelo script |
+| Variable | `NEXT_PUBLIC_SUPABASE_URL` | `https://gxlvunafydcfjtejcxia.supabase.co` |
+| Variable | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | publishable/anon key |
+| Variable | `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | VAPID public key |
+| Variable | `NEXT_PUBLIC_APP_URL` | `https://www.maiscuidados.app` |
+
+Depois, em **Actions > Deploy (Azure Container Apps) > Run workflow**, publique a primeira versão. As próximas saem sozinhas a cada push.
+
+### 3. Domínio próprio (www.maiscuidados.app)
+
+```bash
+az containerapp show -n maiscuidados -g rg-maiscuidados --query properties.configuration.ingress.fqdn -o tsv
+az containerapp show -n maiscuidados -g rg-maiscuidados --query properties.customDomainVerificationId -o tsv
+```
+
+No DNS do domínio, crie:
+- `www` → **CNAME** com o endereço (fqdn) do primeiro comando
+- `asuid.www` → **TXT** com o código do segundo comando
+
+Depois vincule o domínio com certificado HTTPS gratuito:
+```bash
+az containerapp hostname add  -n maiscuidados -g rg-maiscuidados --hostname www.maiscuidados.app
+az containerapp hostname bind -n maiscuidados -g rg-maiscuidados --hostname www.maiscuidados.app \
+  --environment cae-maiscuidados --validation-method CNAME
+```
+
+**Domínio sem www (opcional):** o app já redireciona `maiscuidados.app` para `www`. Para isso, crie no DNS:
+- `@` → **A** com o IP do ambiente (`az containerapp env show -n cae-maiscuidados -g rg-maiscuidados --query properties.staticIp -o tsv`)
+- `asuid` → **TXT** com o mesmo código de verificação
+
+Depois rode `hostname add` e `hostname bind` com `--hostname maiscuidados.app --validation-method HTTP`.
+
+Não apague os registros DNS da Resend.
+
+### Operação
+
+- **Logs:** `az containerapp logs show -n maiscuidados -g rg-maiscuidados --follow`
+- **Sem espera no primeiro acesso:** `az containerapp update -n maiscuidados -g rg-maiscuidados --min-replicas 1` (sai da cota grátis; ~US$ 5–8/mês).
 
 ## Push no celular
 
