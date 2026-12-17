@@ -1,4 +1,4 @@
-/* Cuidar+ service worker — push notifications */
+/* Mais Cuidados service worker — push notifications */
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
@@ -7,9 +7,9 @@ self.addEventListener("push", (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch {
-    data = { title: "Cuidar+", body: event.data ? event.data.text() : "" };
+    data = { title: "Mais Cuidados", body: event.data ? event.data.text() : "" };
   }
-  const title = data.title || "Cuidar+";
+  const title = data.title || "Mais Cuidados";
   event.waitUntil(
     self.registration.showNotification(title, {
       body: data.body || "",

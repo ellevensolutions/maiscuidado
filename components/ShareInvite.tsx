@@ -3,11 +3,11 @@ import { useState } from "react";
 
 export function ShareInvite({ url, patientName, roleLabel }: { url: string; patientName: string; roleLabel: string }) {
   const [copied, setCopied] = useState(false);
-  const text = `Olá! Te convidei para acompanhar ${patientName} no Cuidar+ (${roleLabel}). Acesse: ${url}`;
+  const text = `Olá! Te convidei para acompanhar ${patientName} no Mais Cuidados (${roleLabel}). Acesse: ${url}`;
   async function share() {
     if (navigator.share) {
       try {
-        await navigator.share({ title: "Convite Cuidar+", text, url });
+        await navigator.share({ title: "Convite Mais Cuidados", text, url });
         return;
       } catch {}
     }

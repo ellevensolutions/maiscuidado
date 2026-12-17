@@ -96,7 +96,7 @@ export function PushToggle() {
           <li>Abra este site no <strong>Safari</strong>.</li>
           <li>Toque em <strong>Compartilhar</strong> (quadrado com seta ↑).</li>
           <li>Escolha <strong>Adicionar à Tela de Início</strong>.</li>
-          <li>Abra o Cuidar+ pelo ícone e volte a esta tela.</li>
+          <li>Abra o Mais Cuidados pelo ícone e volte a esta tela.</li>
         </ol>
         <p>Requer iOS 16.4 ou mais recente.</p>
       </div>

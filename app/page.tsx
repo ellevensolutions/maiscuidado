@@ -21,7 +21,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   return (
     <>
       <TopBar
-        title="Cuidar+"
+        title="Mais Cuidados"
         right={
           <Link href="/configuracoes" className="rounded-lg px-2 py-1 text-xl hover:bg-stone-100" aria-label="Configurações">
             ⚙️

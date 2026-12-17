@@ -3,10 +3,10 @@ import "./globals.css";
 import { SWRegister } from "@/components/SWRegister";
 
 export const metadata: Metadata = {
-  title: "Cuidar+ · Prontuário da família",
+  title: "Mais Cuidados · Prontuário da família",
   description: "Consultas, exames e documentos de quem você cuida, compartilhados com a família.",
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, title: "Cuidar+", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "Mais Cuidados", statusBarStyle: "default" },
   icons: { icon: "/icons/icon-192.png", apple: "/icons/apple-touch-icon.png" },
 };
 

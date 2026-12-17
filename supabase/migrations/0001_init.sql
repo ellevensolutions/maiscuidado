@@ -1,5 +1,5 @@
 -- =====================================================================
--- Cuidar+ — prontuário digital compartilhado
+-- Mais Cuidados — prontuário digital compartilhado
 -- Migração inicial: tabelas, funções de acesso, RLS, storage e RPCs
 -- =====================================================================
 

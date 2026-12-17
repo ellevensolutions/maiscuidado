@@ -7,7 +7,7 @@ export async function POST() {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const r = await sendPushToUsers([user.id], {
-    title: "Cuidar+",
+    title: "Mais Cuidados",
     body: "Notificações funcionando! Você receberá avisos de agendamentos e lembretes.",
     url: "/",
     tag: "teste",

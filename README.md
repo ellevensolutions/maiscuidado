@@ -1,4 +1,4 @@
-# Cuidar+ — prontuário digital compartilhado
+# Mais Cuidados — prontuário digital compartilhado
 
 Web app (PWA) para a família centralizar consultas, exames e documentos de quem precisa de cuidados, com agenda, acompanhante por consulta, perfis com acesso limitado e push notifications no celular.
 
@@ -30,15 +30,17 @@ As regras ficam no banco (RLS), não só na interface. Estão em `supabase/migra
 ## Configuração
 
 1. **Supabase:** crie um projeto e rode `supabase/migrations/0001_init.sql` no SQL Editor (ou `supabase db push`). Isso também cria o bucket privado `documents`.
-2. **Auth > Email Templates > Magic Link:** inclua o código no e-mail, por exemplo `Seu código: {{ .Token }}`. O login usa código de 6 dígitos, que funciona dentro do app instalado no iPhone (onde links abrem fora do app). Em **Auth > URL Configuration**, adicione `https://SEU-DOMINIO/auth/callback` às Redirect URLs.
+2. **E-mail (Resend + Supabase):** verifique o domínio `maiscuidados.app` na Resend (Domains). Em **Authentication > Emails > SMTP Settings**, ative o Custom SMTP: host `smtp.resend.com`, porta `465`, usuário `resend`, senha = API key da Resend, remetente `informativo@maiscuidados.app`.
+   Nos templates **Magic Link** e **Confirm signup**, use o assunto `Seu código de acesso ao Mais Cuidados App` e inclua `{{ .Token }}` no corpo. O login usa código de 6 dígitos, que funciona dentro do app instalado no iPhone (onde links abrem fora do app).
+   Em **Authentication > URL Configuration**: Site URL `https://maiscuidados.app` e Redirect URLs `https://maiscuidados.app/auth/callback` e `http://localhost:3000/auth/callback`.
 3. **Variáveis:** copie `.env.example` para `.env.local` e gere as chaves de push com `npm run vapid`.
 4. Rode:
    ```bash
    npm install
    npm run dev
    ```
-5. **Deploy (Vercel):** importe o repositório e configure as mesmas variáveis. `NEXT_PUBLIC_APP_URL` deve ser o domínio final, porque é usado nos links de convite.
-6. **Lembretes:** a rota `/api/cron/reminders` precisa rodar a cada 15 minutos. No plano gratuito da Vercel, o cron só roda 1 vez por dia (`vercel.json`), então use o `supabase/cron.sql` (pg_cron + pg_net), trocando a URL e o `CRON_SECRET`.
+5. **Deploy (Vercel):** importe o repositório, configure as mesmas variáveis e adicione o domínio `maiscuidados.app` em **Settings > Domains**. Use `NEXT_PUBLIC_APP_URL=https://maiscuidados.app`, porque ele é usado nos links de convite.
+6. **Lembretes:** a rota `/api/cron/reminders` precisa rodar a cada 15 minutos. No plano gratuito da Vercel, o cron só roda 1 vez por dia (`vercel.json`), então use o `supabase/cron.sql` (pg_cron + pg_net), trocando o `CRON_SECRET`.
 
 ## Push no celular
 
