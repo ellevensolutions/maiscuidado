@@ -8,6 +8,7 @@ export function PatientNav({ patientId }: { patientId: string }) {
   const items = [
     { href: base, label: "Início", icon: "🏠", exact: true },
     { href: `${base}/agenda`, label: "Agenda", icon: "📅" },
+    { href: `${base}/assistente`, label: "Assistente", icon: "✨" },
     { href: `${base}/documentos`, label: "Documentos", icon: "📄" },
     { href: `${base}/familia`, label: "Família", icon: "👥" },
   ];
@@ -16,7 +17,7 @@ export function PatientNav({ patientId }: { patientId: string }) {
       className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
-      <ul className="mx-auto grid max-w-3xl grid-cols-4">
+      <ul className="mx-auto grid max-w-3xl grid-cols-5">
         {items.map((it) => {
           const active = it.exact ? path === it.href : path.startsWith(it.href);
           return (
