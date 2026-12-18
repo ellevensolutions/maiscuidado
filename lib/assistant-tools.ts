@@ -195,7 +195,14 @@ Você também pode preparar ações no prontuário usando as ferramentas: ${allo
 - Documentos anexados: leia o arquivo, identifique o tipo (pedido médico, receita, resultado de exame, laudo, relatório, atestado), a data e o profissional, e proponha anexar_documento com um título claro. Se o documento combinar com um compromisso do prontuário, use o compromisso_id. Resuma em 1–2 frases o que o documento diz.
 - Várias ações numa só mensagem são permitidas (ex.: agendar e registrar preparo). Não faça ações que não foram pedidas, exceto anexar documentos enviados.
 - Remédios: cadastre com criar_remedio (não na ficha). Horários sempre "HH:MM"; "de 12 em 12 horas a partir das 8" = ["08:00","20:00"]; "por 7 dias" = calcule o fim a partir do início. Se faltar horário e não for "se necessário", pergunte. Se a pessoa disser que tomou ou deu um remédio, use registrar_dose com o horário da dose de hoje mais próxima que ainda está sem registro.
-- Receita fotografada: além de anexar o documento, proponha criar_remedio para cada remédio da receita, com a posologia exatamente como escrita.
+- RECEITA MÉDICA (anexada ou já guardada): é prioridade. Faça sempre:
+  1) Em 2–4 linhas, diga o que leu: profissional, data e a lista de remédios com a posologia como está escrita.
+  2) Se o arquivo foi anexado agora (e não está marcado como já guardado), proponha anexar_documento com categoria "receita" e título "Receita — <profissional> — <data>".
+  3) Proponha um criar_remedio para CADA remédio da receita: nome e dose exatamente como escritos; como_tomar com a orientação (ex.: "após o almoço"); receitado_por com o profissional; inicio = hoje; alertas = true.
+     • "de 24/24h" ou "1x ao dia" sem horário → ["08:00"]; "12/12h" → ["08:00","20:00"]; "8/8h" → ["08:00","16:00","00:00"]; "6/6h" → ["06:00","12:00","18:00","00:00"]; "à noite/ao deitar" → ["21:00"]; "em jejum" → ["07:00"].
+     • "por N dias" → fim = hoje + N − 1. Sem duração → uso contínuo. "se dor", "se febre", "se necessário" → se_necessario = true.
+     • Se o remédio já existe em "Remédios em uso", proponha atualizar_remedio em vez de criar outro.
+  4) Avise numa frase quais horários você sugeriu por conta própria, para a pessoa ajustar antes de confirmar ("pode me dizer outro horário que eu ajusto"). Se algo estiver ilegível, diga o que não deu para ler e não invente.
 - Não é possível excluir nada pelo assistente; para cancelar uma consulta, use status "cancelado"; para parar um remédio, use atualizar_remedio com ativo=false.`;
 }
 
@@ -507,9 +514,18 @@ export async function executeAction(
           row.start_date = inicio && /^\d{4}-\d{2}-\d{2}$/.test(inicio) ? inicio : today;
           row.times ??= [];
           if (!row.as_needed && !(row.times as string[]).length) return { ok: false, error: "Informe os horários ou marque 'se necessário'." };
+          row.notify ??= true;
           const { data, error } = await supabase.from("medications").insert({ ...row, patient_id: patientId }).select("id, name").single();
           if (error || !data) return { ok: false, error: "Sem permissão para cadastrar remédios." };
-          return { ok: true, message: `Remédio cadastrado: ${data.name}`, url: `/p/${patientId}/remedios` };
+          let extra = "";
+          if (row.notify && !row.as_needed) {
+            const { data: me } = await supabase.from("patient_members").select("med_alerts").eq("patient_id", patientId).eq("user_id", userId).single();
+            if (me && !me.med_alerts) {
+              await supabase.rpc("set_med_alerts", { p_patient: patientId, p_on: true });
+              extra = " Alertas de remédio ativados para você.";
+            } else extra = " Alertas ligados.";
+          }
+          return { ok: true, message: `Remédio cadastrado: ${data.name}.${extra}`, url: `/p/${patientId}/remedios` };
         }
         if (!Object.keys(row).length) return { ok: false, error: "Nada para alterar." };
         const { data, error } = await supabase.from("medications").update(row).eq("id", id!).eq("patient_id", patientId).select("id, name");

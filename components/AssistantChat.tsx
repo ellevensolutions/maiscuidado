@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { formatClock, useRecorder } from "@/lib/useRecorder";
 
@@ -17,6 +18,7 @@ type Msg = {
   role: "user" | "assistant";
   content: string;
   files?: File[]; // anexos enviados nesta mensagem (para guardar ao confirmar)
+  stored?: boolean; // anexos que já estão guardados no prontuário (não guardar de novo)
   proposals?: Proposal[];
 };
 
@@ -81,7 +83,7 @@ async function imageForAI(file: File): Promise<{ media_type: string; data: strin
 /** Versão em texto da conversa para o histórico (sem arquivos). */
 function historyText(m: Msg) {
   let text = m.content;
-  if (m.files?.length) text = `[Anexou: ${m.files.map((f) => f.name).join(", ")}]\n${text}`;
+  if (m.files?.length) text = `[${m.stored ? "Receita já guardada" : "Anexou"}: ${m.files.map((f) => f.name).join(", ")}]\n${text}`;
   for (const p of m.proposals ?? []) {
     if (p.status === "done") text += `\n[Confirmado e salvo pela pessoa: ${p.preview.title}]`;
     else if (p.status === "discarded") text += `\n[Descartado pela pessoa: ${p.preview.title}]`;
@@ -151,8 +153,20 @@ function ProposalCard({ p, onConfirm, onDiscard }: { p: Proposal; onConfirm: () 
   );
 }
 
-export function AssistantChat({ patientId, patientFirstName }: { patientId: string; patientFirstName: string }) {
+const EXT: Record<string, string> = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic" };
+
+export function AssistantChat({
+  patientId,
+  patientFirstName,
+  initialDocs = [],
+}: {
+  patientId: string;
+  patientFirstName: string;
+  initialDocs?: { id: string; title: string; mime_type: string | null }[];
+}) {
   const supabase = createClient();
+  const router = useRouter();
+  const autoStarted = useRef(false);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -179,16 +193,16 @@ export function AssistantChat({ patientId, patientFirstName }: { patientId: stri
       prev.map((m, i) => (i === mi ? { ...m, proposals: m.proposals?.map((p) => (p.id === pid ? { ...p, ...patch } : p)) } : m)),
     );
 
-  async function ask(question: string) {
+  async function ask(question: string, opts?: { files?: File[]; stored?: boolean }) {
     const q = question.trim();
-    const sending = files;
+    const sending = opts?.files ?? files;
     if ((!q && !sending.length) || busy) return;
     setError(null);
     setInput("");
-    setFiles([]);
+    if (!opts?.files) setFiles([]);
     setBusy(true);
 
-    const userMsg: Msg = { role: "user", content: q, files: sending.length ? sending : undefined };
+    const userMsg: Msg = { role: "user", content: q, files: sending.length ? sending : undefined, stored: opts?.stored };
     const base = [...messagesRef.current, userMsg];
     const ai: Msg = { role: "assistant", content: "", proposals: [] };
     setMessages([...base, ai]);
@@ -233,7 +247,11 @@ export function AssistantChat({ patientId, patientFirstName }: { patientId: stri
           if (!line.trim()) continue;
           const ev = JSON.parse(line) as { t: string; d?: string } & Partial<Proposal>;
           if (ev.t === "text") text += ev.d ?? "";
-          else if (ev.t === "proposal") proposals.push({ id: ev.id!, name: ev.name!, input: ev.input!, preview: ev.preview!, status: "pending" });
+          else if (ev.t === "proposal") {
+            // Receita que já está no prontuário: não guardar de novo
+            if (opts?.stored && ev.name === "anexar_documento") continue;
+            proposals.push({ id: ev.id!, name: ev.name!, input: ev.input!, preview: ev.preview!, status: "pending" });
+          }
           else if (ev.t === "error") text += `\n\n${ev.d}`;
         }
         setMessages((prev) => prev.map((m, i) => (i === aiIndex ? { ...m, content: text, proposals: [...proposals] } : m)));
@@ -242,7 +260,7 @@ export function AssistantChat({ patientId, patientFirstName }: { patientId: stri
     } catch (e) {
       setMessages(base.slice(0, -1));
       setInput(q);
-      setFiles(sending);
+      if (!opts?.stored) setFiles(sending);
       setError((e as Error).message);
     } finally {
       voiceAsked.current = false;
@@ -278,6 +296,35 @@ export function AssistantChat({ patientId, patientFirstName }: { patientId: stri
       updateProposal(mi, p.id, { status: "error", result: { error: (e as Error).message } });
     }
   }
+
+  // Aberto a partir de "Ler receita e cadastrar remédios": carrega o arquivo e pede ao assistente
+  useEffect(() => {
+    if (autoStarted.current || !initialDocs.length) return;
+    autoStarted.current = true;
+    router.replace(`/p/${patientId}/assistente`, { scroll: false });
+    (async () => {
+      try {
+        const loaded = await Promise.all(
+          initialDocs.map(async (d) => {
+            const res = await fetch(`/api/documentos/${d.id}`);
+            if (!res.ok) throw new Error(`Não consegui abrir "${d.title}".`);
+            const blob = await res.blob();
+            const type = blob.type || d.mime_type || "application/octet-stream";
+            const ext = EXT[type] ?? type.split("/")[1] ?? "bin";
+            return new File([blob], `${d.title.replace(/[\\/:*?"<>|]+/g, " ").trim()}.${ext}`, { type });
+          }),
+        );
+        const titles = initialDocs.map((d) => `"${d.title}"`).join(", ");
+        await ask(
+          `Esta receita médica já está guardada no prontuário (${titles}). Leia, me diga o que está prescrito e cadastre os remédios com os alertas de horário.`,
+          { files: loaded, stored: true },
+        );
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Pergunta por voz: grava, transcreve e envia
   useEffect(() => {
@@ -382,7 +429,7 @@ export function AssistantChat({ patientId, patientFirstName }: { patientId: stri
                           className="btn-primary w-full py-2 text-sm"
                           onClick={() => m.proposals!.filter((p) => p.status === "pending").forEach((p) => confirm(i, p))}
                         >
-                          ✔ Confirmar todas
+                          ✔ Confirmar tudo ({m.proposals.filter((p) => p.status === "pending").length})
                         </button>
                       )}
                     </div>
