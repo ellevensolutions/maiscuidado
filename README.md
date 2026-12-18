@@ -114,6 +114,8 @@ Não apague os registros DNS da Resend.
 2. Rode o bloco 2 de `supabase/cron.sql` (job `maiscuidados-remedios`), trocando `SEU_CRON_SECRET`.
 3. Em **Remédios**, cada pessoa que dá o remédio (cuidador, a própria paciente) toca em **Ativar** para receber os alertas.
 
+**Receitas:** ao enviar uma receita pelo chat do assistente, ou salvar um documento na categoria *Receita* (aparece o botão "Ler receita e cadastrar remédios"), o Claude lê a receita, resume no chat e propõe um cartão por remédio, com posologia, horários sugeridos e duração. Com **Confirmar tudo**, a receita é guardada, os remédios são cadastrados com alerta e os alertas de quem confirmou são ativados.
+
 O banco confere a cada minuto (`medication_doses_between`) e só chama `/api/cron/medications` quando há dose no horário ou dose de ~30 min sem registro. Assim o app continua dormindo no resto do tempo. Os horários são de Brasília. Doses do mesmo horário chegam num único aviso.
 
 ## Áudio e assistente (IA)

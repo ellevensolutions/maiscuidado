@@ -77,6 +77,11 @@ export default async function DocumentosPage({
                   ) : (
                     <span />
                   )}
+                  {d.category === "receita" && full && (
+                    <Link className="font-medium text-brand-700 underline" href={`/p/${id}/assistente?receita=${d.id}`}>
+                      💊 cadastrar remédios
+                    </Link>
+                  )}
                   {(full || d.uploaded_by === user.id) && (
                     <form action={deleteDocument.bind(null, id, d.id, base)}>
                       <button className="hover:text-red-600">excluir</button>

@@ -170,11 +170,20 @@ export default async function AppointmentPage({
         <Section title="Documentos desta consulta">
           <div className="space-y-2">
             {(docs as DocumentRow[] | null)?.length ? (
-              (docs as DocumentRow[]).map((d) => <DocumentItem key={d.id} d={d} />)
+              (docs as DocumentRow[]).map((d) => (
+                <div key={d.id} className="space-y-1">
+                  <DocumentItem d={d} />
+                  {d.category === "receita" && full && (
+                    <Link className="block px-2 text-xs font-medium text-brand-700 underline" href={`/p/${id}/assistente?receita=${d.id}`}>
+                      💊 Ler esta receita e cadastrar os remédios
+                    </Link>
+                  )}
+                </div>
+              ))
             ) : (
               <p className="text-sm text-stone-500">Pedidos médicos, receitas, laudos e resultados ligados a esta consulta.</p>
             )}
-            <DocumentUpload patientId={id} appointmentId={apptId} userId={user.id} defaultCategory="pedido_medico" />
+            <DocumentUpload patientId={id} appointmentId={apptId} userId={user.id} defaultCategory="pedido_medico" canManageMeds={full} />
           </div>
         </Section>
 

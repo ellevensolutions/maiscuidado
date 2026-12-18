@@ -1,5 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { CATEGORY_LABEL } from "@/lib/labels";
@@ -20,11 +21,13 @@ export function DocumentUpload({
   appointmentId,
   userId,
   defaultCategory = "exame",
+  canManageMeds = true,
 }: {
   patientId: string;
   appointmentId?: string | null;
   userId: string;
   defaultCategory?: DocumentCategory;
+  canManageMeds?: boolean;
 }) {
   const supabase = createClient();
   const router = useRouter();
@@ -33,6 +36,7 @@ export function DocumentUpload({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState("");
+  const [receitaIds, setReceitaIds] = useState<string[]>([]);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -49,6 +53,7 @@ export function DocumentUpload({
     const category = String(fd.get("category")) as DocumentCategory;
     const document_date = String(fd.get("document_date") || "") || null;
     const notes = String(fd.get("notes") || "").trim() || null;
+    const savedReceitas: string[] = [];
 
     for (const [i, file] of files.entries()) {
       setProgress(files.length > 1 ? `Enviando ${i + 1} de ${files.length}...` : "Enviando...");
@@ -62,7 +67,7 @@ export function DocumentUpload({
         setBusy(false);
         return;
       }
-      const { error: insErr } = await supabase.from("documents").insert({
+      const { data: inserted, error: insErr } = await supabase.from("documents").insert({
         patient_id: patientId,
         appointment_id: appointmentId ?? null,
         category,
@@ -73,7 +78,8 @@ export function DocumentUpload({
         mime_type: file.type || null,
         size_bytes: file.size,
         uploaded_by: userId,
-      });
+      }).select("id").single();
+      if (inserted && category === "receita" && canManageMeds) savedReceitas.push(inserted.id);
       if (insErr) {
         await supabase.storage.from("documents").remove([path]);
         setError(insErr.message);
@@ -84,8 +90,24 @@ export function DocumentUpload({
     setBusy(false);
     setProgress("");
     setOpen(false);
+    setReceitaIds(savedReceitas);
     form.reset();
     router.refresh();
+  }
+
+  if (!open && receitaIds.length) {
+    return (
+      <div className="card space-y-3 border-brand-500 bg-brand-50">
+        <p className="font-semibold">📋 Receita guardada!</p>
+        <p className="text-sm text-stone-700">Quer que o assistente leia a receita e cadastre os remédios com os alertas de horário?</p>
+        <Link href={`/p/${patientId}/assistente?receita=${receitaIds.join(",")}`} className="btn-primary w-full">
+          💊 Ler receita e cadastrar remédios
+        </Link>
+        <button type="button" className="w-full text-sm text-stone-500 underline" onClick={() => setReceitaIds([])}>
+          Agora não
+        </button>
+      </div>
+    );
   }
 
   if (!open) {
