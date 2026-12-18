@@ -5,6 +5,8 @@ import { AppointmentCard } from "@/components/AppointmentCard";
 import { DocumentItem } from "@/components/DocumentItem";
 import { ageFrom, formatPlainDate } from "@/lib/dates";
 import { APPT_SELECT } from "@/lib/queries";
+import { TodayDoses } from "@/components/TodayDoses";
+import { loadMedsForDay } from "@/lib/meds-server";
 import type { Appointment, DocumentRow, Patient } from "@/lib/types";
 
 
@@ -12,7 +14,7 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const { supabase, full } = await requireMember(id);
 
-  const [{ data: patient }, { data: upcoming }, { data: docs }] = await Promise.all([
+  const [{ data: patient }, { data: upcoming }, { data: docs }, medsToday] = await Promise.all([
     supabase.from("patients").select("*").eq("id", id).single<Patient>(),
     supabase
       .from("appointments")
@@ -23,6 +25,7 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
       .order("starts_at")
       .limit(5),
     supabase.from("documents").select("*").eq("patient_id", id).order("created_at", { ascending: false }).limit(4),
+    loadMedsForDay(supabase, id),
   ]);
   if (!patient) return null;
   const age = ageFrom(patient.birth_date);
@@ -64,6 +67,20 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
             ))}
           </dl>
         </div>
+
+        {medsToday.meds.some((m) => m.active && !m.as_needed) && (
+          <Section
+            title="Remédios de hoje"
+            action={
+              <Link href={`/p/${id}/remedios`} className="text-sm font-semibold text-brand-700">
+                Ver todos
+              </Link>
+            }
+          >
+            <TodayDoses patientId={id} meds={medsToday.meds} logs={medsToday.logs} day={medsToday.day} onlyPending limit={3} />
+            <p className="text-xs text-stone-500">Doses pendentes de hoje. As já registradas ficam na tela Remédios.</p>
+          </Section>
+        )}
 
         <Link href={`/p/${id}/assistente`} className="card flex items-center gap-3 border-brand-100 bg-brand-50 hover:border-brand-500">
           <span className="text-2xl">✨</span>

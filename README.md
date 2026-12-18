@@ -16,6 +16,7 @@ Web app (PWA) para a família centralizar consultas, exames e documentos de quem
 | Documentos | Upload de PDF e fotos (câmera do celular), categorias (exame, laudo, relatório, pedido médico, receita, atestado), vínculo com a consulta, busca e filtros. Abertos por URL assinada de 2 minutos. |
 | Família | Convites por link (WhatsApp/compartilhar), papéis e remoção. |
 | Push | Aviso de novo agendamento ou remarcação, aviso ao acompanhante indicado e lembretes **24h e 2h antes**. |
+| Remédios | Nome, posologia, como tomar, horários (com atalho "de X em X horas"), dias da semana, início/fim ou uso contínuo e "se necessário". **Push na hora da dose** para quem ativar e **aviso de atraso** se ninguém registrar em 30 min. "✔ Tomou / pular" por dose, com quem registrou. |
 | Áudio da consulta | Gravação no celular (ou envio de arquivo), transcrição em pt-BR pelo **Azure AI Speech em São Paulo** e resumo sugerido pelo **Claude** (o que foi dito, próximos passos e pontos de atenção). A pessoa revisa antes de salvar. |
 | Assistente | Perguntas e **ações** por texto ou voz: agendar, remarcar, cancelar, marcar como realizada, registrar resumo e anotações, atualizar a ficha, convidar pessoas e **guardar fotos/PDFs** (o Claude lê o documento, identifica tipo, data e médico e sugere a consulta). Toda ação vira um **cartão para confirmar** antes de salvar. Responde só com o que está registrado e orienta 192 em sinais de alarme. Respeita o nível de acesso de quem usa. |
 
@@ -107,6 +108,14 @@ Não apague os registros DNS da Resend.
 - **Logs:** `az containerapp logs show -n maiscuidados -g rg-maiscuidados --follow`
 - **Sem espera no primeiro acesso:** `az containerapp update -n maiscuidados -g rg-maiscuidados --min-replicas 1` (sai da cota grátis; ~US$ 5–8/mês).
 
+## Remédios
+
+1. Rode `supabase/migrations/0003_remedios.sql` no SQL Editor.
+2. Rode o bloco 2 de `supabase/cron.sql` (job `maiscuidados-remedios`), trocando `SEU_CRON_SECRET`.
+3. Em **Remédios**, cada pessoa que dá o remédio (cuidador, a própria paciente) toca em **Ativar** para receber os alertas.
+
+O banco confere a cada minuto (`medication_doses_between`) e só chama `/api/cron/medications` quando há dose no horário ou dose de ~30 min sem registro. Assim o app continua dormindo no resto do tempo. Os horários são de Brasília. Doses do mesmo horário chegam num único aviso.
+
 ## Áudio e assistente (IA)
 
 ### Configuração (uma vez)
@@ -124,7 +133,7 @@ Não apague os registros DNS da Resend.
 
 - **Áudio:** o celular grava a 32 kbps (1 hora ≈ 15 MB; limite de 50 MB por arquivo) e envia para o bucket privado. O servidor transcreve com o *fast transcription* do Azure (com separação por pessoa), pede ao Claude um resumo estruturado e avisa por push quando fica pronto. Nada é gravado no prontuário sem revisão.
 - **Assistente:** a cada pergunta, o servidor monta o prontuário com o acesso de quem pergunta (RLS) e envia ao Claude com regras rígidas: só responde com o que está registrado, nunca sugere remédio ou dose, e orienta 192 em sinais de alarme. As perguntas por voz são transcritas e não ficam guardadas. "Ler em voz alta" usa a voz do próprio celular.
-- **Ações do assistente:** o Claude só *propõe* (ferramentas `criar_compromisso`, `atualizar_compromisso`, `registrar_anotacao`, `atualizar_ficha`, `anexar_documento`, `convidar_pessoa`). A execução acontece em `/api/assistente/[id]/executar`, depois da confirmação, com o cliente do usuário (RLS). Acompanhantes só anotam e anexam nas consultas que acompanham; só o administrador convida. Exclusões não são feitas pelo assistente.
+- **Ações do assistente:** o Claude só *propõe* (ferramentas `criar_compromisso`, `atualizar_compromisso`, `registrar_anotacao`, `atualizar_ficha`, `anexar_documento`, `criar_remedio`, `atualizar_remedio`, `registrar_dose`, `convidar_pessoa`). A execução acontece em `/api/assistente/[id]/executar`, depois da confirmação, com o cliente do usuário (RLS). Acompanhantes só anotam e anexam nas consultas que acompanham e registram doses; só o administrador convida. Exclusões não são feitas pelo assistente.
 - **Anexos no chat:** fotos são reduzidas para 1600 px antes de ir para o Claude; PDFs até 6 MB. O arquivo original só é enviado ao Storage quando a pessoa confirma o cartão.
 - **Limites diários por pessoa:** 60 perguntas e 30 transcrições, ajustáveis por variáveis de ambiente. Uso registrado em `ai_usage`.
 
@@ -162,6 +171,7 @@ app/
     documentos/
     familia/                  membros e convites
     assistente/               assistente com Claude
+    remedios/                 rotina de remédios e doses
     actions.ts                server actions
   api/
     documentos/[docId]        URL assinada

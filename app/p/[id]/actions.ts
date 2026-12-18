@@ -250,3 +250,87 @@ export async function deleteRecording(patientId: string, apptId: string, recordi
   }
   revalidatePath(`/p/${patientId}/agenda/${apptId}`);
 }
+
+/* ------------------------------ Remédios ------------------------------ */
+
+export async function saveMedication(patientId: string, medId: string | null, fd: FormData) {
+  const { supabase, full } = await requireMember(patientId);
+  const back = medId ? `/p/${patientId}/remedios/${medId}` : `/p/${patientId}/remedios/novo`;
+  if (!full) fail(`/p/${patientId}/remedios`, "Só familiares podem cadastrar remédios.");
+
+  const name = str(fd, "name");
+  if (!name) fail(back, "Informe o nome do remédio.");
+  const asNeeded = fd.get("as_needed") === "on";
+  const times = String(fd.get("times") ?? "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t));
+  if (!asNeeded && times.length === 0) fail(back, "Informe ao menos um horário (ou marque 'se necessário').");
+  const days = String(fd.get("days") ?? "")
+    .split(",")
+    .map((d) => Number(d))
+    .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+  const continuous = fd.get("continuous") === "on";
+
+  const row = {
+    patient_id: patientId,
+    name,
+    dosage: str(fd, "dosage"),
+    instructions: str(fd, "instructions"),
+    reason: str(fd, "reason"),
+    prescriber: str(fd, "prescriber"),
+    times: asNeeded ? [] : [...new Set(times)].sort(),
+    days_of_week: days.length === 0 || days.length === 7 ? null : [...new Set(days)].sort(),
+    start_date: str(fd, "start_date"),
+    end_date: continuous ? null : str(fd, "end_date"),
+    as_needed: asNeeded,
+    notify: fd.get("notify") === "on",
+  };
+  const q = medId
+    ? supabase.from("medications").update(row).eq("id", medId).eq("patient_id", patientId)
+    : supabase.from("medications").insert(row);
+  const { error } = await q;
+  if (error) fail(back, error.message);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`/p/${patientId}/remedios`);
+}
+
+export async function setMedicationActive(patientId: string, medId: string, active: boolean) {
+  const { supabase, full } = await requireMember(patientId);
+  if (!full) return;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  await supabase
+    .from("medications")
+    .update(active ? { active: true, end_date: null } : { active: false, end_date: today })
+    .eq("id", medId)
+    .eq("patient_id", patientId);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`/p/${patientId}/remedios`);
+}
+
+export async function deleteMedication(patientId: string, medId: string) {
+  const { supabase, full } = await requireMember(patientId);
+  if (!full) return;
+  await supabase.from("medications").delete().eq("id", medId).eq("patient_id", patientId);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`/p/${patientId}/remedios`);
+}
+
+export async function markDose(patientId: string, medId: string, scheduledISO: string, status: "tomado" | "pulado" | "desfazer") {
+  const { supabase, user } = await requireMember(patientId);
+  if (status === "desfazer") {
+    await supabase.from("medication_doses").delete().eq("medication_id", medId).eq("scheduled_for", scheduledISO);
+  } else {
+    await supabase.from("medication_doses").upsert(
+      { medication_id: medId, patient_id: patientId, scheduled_for: scheduledISO, status, recorded_by: user.id, recorded_at: new Date().toISOString() },
+      { onConflict: "medication_id,scheduled_for" },
+    );
+  }
+  revalidatePath(`/p/${patientId}`, "layout");
+}
+
+export async function setMyMedAlerts(patientId: string, on: boolean) {
+  const { supabase } = await requireMember(patientId);
+  await supabase.rpc("set_med_alerts", { p_patient: patientId, p_on: on });
+  revalidatePath(`/p/${patientId}/remedios`);
+}
