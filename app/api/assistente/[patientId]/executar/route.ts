@@ -4,7 +4,7 @@ import { executeAction } from "@/lib/assistant-tools";
 import { appOrigin } from "@/lib/url";
 import type { MemberRole } from "@/lib/types";
 
-const COMPANION_ACTIONS = new Set(["registrar_anotacao", "anexar_documento"]);
+const COMPANION_ACTIONS = new Set(["registrar_anotacao", "anexar_documento", "registrar_dose"]);
 
 /** Executa uma ação proposta pelo assistente, depois que a pessoa confirmou. */
 export async function POST(request: Request, { params }: { params: Promise<{ patientId: string }> }) {
@@ -31,7 +31,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pat
     return NextResponse.json({ ok: false, error: "Ação inválida" }, { status: 400 });
   }
   if (role === "companion" && !COMPANION_ACTIONS.has(body.name)) {
-    return NextResponse.json({ ok: false, error: "Acompanhantes podem só anotar e anexar documentos." }, { status: 403 });
+    return NextResponse.json({ ok: false, error: "Acompanhantes podem anotar, anexar documentos e registrar doses." }, { status: 403 });
   }
   if (body.name === "convidar_pessoa" && role !== "owner") {
     return NextResponse.json({ ok: false, error: "Só o administrador pode convidar." }, { status: 403 });

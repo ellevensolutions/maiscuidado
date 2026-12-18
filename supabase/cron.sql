@@ -1,10 +1,11 @@
--- Agenda os lembretes a cada 30 minutos usando pg_cron + pg_net do próprio Supabase.
+-- Agendamentos no próprio Supabase (pg_cron + pg_net).
 -- Rode no SQL Editor depois do deploy, trocando SEU_CRON_SECRET pelo valor do .env.
 -- (Database > Extensions: habilite pg_cron e pg_net)
 
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 
+-- 1) Lembretes de consultas e exames (véspera e 2h antes) — a cada 30 minutos
 select cron.schedule(
   'maiscuidados-lembretes',
   '*/30 * * * *',
@@ -16,4 +17,23 @@ select cron.schedule(
   $$
 );
 
--- Para remover: select cron.unschedule('maiscuidados-lembretes');
+-- 2) Remédios — o banco confere a cada minuto e SÓ chama o app quando há dose
+--    no horário (ou dose de ~30 min atrás para o aviso de atraso).
+--    Assim o app continua dormindo no resto do tempo.
+select cron.schedule(
+  'maiscuidados-remedios',
+  '* * * * *',
+  $$
+  select net.http_get(
+    url := 'https://www.maiscuidados.app/api/cron/medications',
+    headers := jsonb_build_object('Authorization', 'Bearer SEU_CRON_SECRET')
+  )
+  where exists (select 1 from public.medication_doses_between(now() - interval '1 minute', now() + interval '1 minute'))
+     or exists (select 1 from public.medication_doses_between(now() - interval '31 minutes', now() - interval '29 minutes'));
+  $$
+);
+
+-- Para remover:
+--   select cron.unschedule('maiscuidados-lembretes');
+--   select cron.unschedule('maiscuidados-remedios');
+-- Se o job de lembretes já existir, rode só o bloco 2.

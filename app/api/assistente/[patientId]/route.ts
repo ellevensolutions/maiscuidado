@@ -134,6 +134,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pat
             preview: buildPreview(block.name, input, {
               appointments: ctx.appointments,
               members: ctx.members,
+              medications: ctx.medications,
               attachments: attachments.map((a) => ({ name: a.name })),
             }),
           });
