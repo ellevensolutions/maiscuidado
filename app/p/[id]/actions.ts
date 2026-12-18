@@ -202,3 +202,51 @@ export async function removeMember(patientId: string, userId: string) {
   revalidatePath(`/p/${patientId}/familia`);
   if (userId === user.id) redirect("/");
 }
+
+/* ------------------------------ Áudios ------------------------------ */
+
+export async function applyRecording(
+  patientId: string,
+  apptId: string,
+  recordingId: string,
+  mode: "consulta" | "anotacao",
+  fd: FormData,
+) {
+  const { supabase, user, full } = await requireMember(patientId);
+  const back = `/p/${patientId}/agenda/${apptId}`;
+  const summary = str(fd, "summary");
+  const nextSteps = str(fd, "next_steps");
+  if (!summary && !nextSteps) fail(back, "O resumo está vazio.");
+
+  if (mode === "consulta") {
+    if (!full) fail(back, "Só familiares podem alterar o resumo da consulta. Salve como anotação.");
+    const { error } = await supabase
+      .from("appointments")
+      .update({ summary, next_steps: nextSteps })
+      .eq("id", apptId)
+      .eq("patient_id", patientId);
+    if (error) fail(back, error.message);
+  } else {
+    const body = ["🎙️ Resumo do áudio da consulta", summary, nextSteps ? `Próximos passos:\n${nextSteps}` : null]
+      .filter(Boolean)
+      .join("\n\n");
+    const { error } = await supabase
+      .from("appointment_entries")
+      .insert({ appointment_id: apptId, patient_id: patientId, author_id: user.id, body });
+    if (error) fail(back, error.message);
+  }
+
+  await supabase.from("recordings").update({ applied_at: new Date().toISOString() }).eq("id", recordingId);
+  revalidatePath(back);
+  redirect(back);
+}
+
+export async function deleteRecording(patientId: string, apptId: string, recordingId: string) {
+  const { supabase } = await requireMember(patientId);
+  const { data: rec } = await supabase.from("recordings").select("storage_path").eq("id", recordingId).single();
+  if (rec) {
+    await supabase.storage.from("documents").remove([rec.storage_path]);
+    await supabase.from("recordings").delete().eq("id", recordingId);
+  }
+  revalidatePath(`/p/${patientId}/agenda/${apptId}`);
+}

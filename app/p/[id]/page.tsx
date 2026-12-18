@@ -65,6 +65,15 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
           </dl>
         </div>
 
+        <Link href={`/p/${id}/assistente`} className="card flex items-center gap-3 border-brand-100 bg-brand-50 hover:border-brand-500">
+          <span className="text-2xl">✨</span>
+          <span className="flex-1">
+            <span className="block font-semibold text-brand-700">Pergunte ao assistente</span>
+            <span className="block text-sm text-stone-600">“Qual a próxima consulta?” “O que o médico orientou?” — por texto ou voz.</span>
+          </span>
+          <span className="text-stone-400">›</span>
+        </Link>
+
         <Section
           title={full ? "Próximos compromissos" : "Consultas que você acompanha"}
           action={

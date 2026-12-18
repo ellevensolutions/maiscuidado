@@ -16,6 +16,8 @@ Web app (PWA) para a família centralizar consultas, exames e documentos de quem
 | Documentos | Upload de PDF e fotos (câmera do celular), categorias (exame, laudo, relatório, pedido médico, receita, atestado), vínculo com a consulta, busca e filtros. Abertos por URL assinada de 2 minutos. |
 | Família | Convites por link (WhatsApp/compartilhar), papéis e remoção. |
 | Push | Aviso de novo agendamento ou remarcação, aviso ao acompanhante indicado e lembretes **24h e 2h antes**. |
+| Áudio da consulta | Gravação no celular (ou envio de arquivo), transcrição em pt-BR pelo **Azure AI Speech em São Paulo** e resumo sugerido pelo **Claude** (o que foi dito, próximos passos e pontos de atenção). A pessoa revisa antes de salvar. |
+| Assistente | Perguntas por texto ou voz sobre o prontuário ("qual a próxima consulta?", "o que o médico orientou para dor?"). Responde **só com o que está registrado**, cita a fonte e orienta ligar 192 em sinais de alarme. Respeita o nível de acesso de quem pergunta. |
 
 ### Papéis
 
@@ -105,6 +107,34 @@ Não apague os registros DNS da Resend.
 - **Logs:** `az containerapp logs show -n maiscuidados -g rg-maiscuidados --follow`
 - **Sem espera no primeiro acesso:** `az containerapp update -n maiscuidados -g rg-maiscuidados --min-replicas 1` (sai da cota grátis; ~US$ 5–8/mês).
 
+## Áudio e assistente (IA)
+
+### Configuração (uma vez)
+
+1. Rode `supabase/migrations/0002_audio_assistente.sql` no SQL Editor do Supabase.
+2. Crie uma chave em console.anthropic.com > **API Keys** (com créditos na conta).
+3. Rode o script, que cria o recurso de fala em **Brazil South** e configura o app:
+   ```bash
+   export ANTHROPIC_API_KEY=...
+   bash infra/azure-ai-setup.sh
+   ```
+4. Para testar localmente, copie para o `.env.local` as variáveis que o script mostrar, mais `ANTHROPIC_API_KEY`.
+
+### Como funciona
+
+- **Áudio:** o celular grava a 32 kbps (1 hora ≈ 15 MB; limite de 50 MB por arquivo) e envia para o bucket privado. O servidor transcreve com o *fast transcription* do Azure (com separação por pessoa), pede ao Claude um resumo estruturado e avisa por push quando fica pronto. Nada é gravado no prontuário sem revisão.
+- **Assistente:** a cada pergunta, o servidor monta o prontuário com o acesso de quem pergunta (RLS) e envia ao Claude com regras rígidas: só responde com o que está registrado, nunca sugere remédio ou dose, e orienta 192 em sinais de alarme. As perguntas por voz são transcritas e não ficam guardadas. "Ler em voz alta" usa a voz do próprio celular.
+- **Limites diários por pessoa:** 60 perguntas e 30 transcrições, ajustáveis por variáveis de ambiente. Uso registrado em `ai_usage`.
+
+### Custos aproximados (uso familiar)
+
+- Azure AI Speech: cerca de US$ 1 por hora de áudio.
+- Claude (`claude-sonnet-5-5`): alguns centavos de dólar por pergunta ou resumo.
+
+### Privacidade
+
+O áudio é transcrito no Brasil (Azure Speech não processa fora da região do recurso). O texto do prontuário é enviado à API da Anthropic para gerar respostas. Informe a família e o paciente e registre o consentimento antes de usar.
+
 ## Push no celular
 
 | Dispositivo | Como funciona |
@@ -129,6 +159,7 @@ app/
     agenda/ nova/ [apptId]/ editar/
     documentos/
     familia/                  membros e convites
+    assistente/               assistente com Claude
     actions.ts                server actions
   api/
     documentos/[docId]        URL assinada
@@ -137,6 +168,7 @@ app/
 components/                   formulários, upload, push, navegação
 lib/                          supabase, push, notificações, datas, rótulos
 public/sw.js                  service worker (push)
+infra/                        scripts do Azure (app e IA)
 supabase/                     migração e cron
 ```
 

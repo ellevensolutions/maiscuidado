@@ -7,7 +7,8 @@ import { DocumentUpload } from "@/components/DocumentUpload";
 import { APPT_SELECT } from "@/lib/queries";
 import { KIND_EMOJI, KIND_LABEL, STATUS_LABEL, personName } from "@/lib/labels";
 import { formatDateTime, formatTime } from "@/lib/dates";
-import { addEntry, deleteAppointment, deleteEntry, setAppointmentStatus } from "../../actions";
+import { addEntry, applyRecording, deleteAppointment, deleteEntry, deleteRecording, setAppointmentStatus } from "../../actions";
+import { RecordingPanel, type RecordingView } from "@/components/RecordingPanel";
 import type { Appointment, DocumentRow, Entry } from "@/lib/types";
 
 export default async function AppointmentPage({
@@ -21,7 +22,7 @@ export default async function AppointmentPage({
   const { erro } = await searchParams;
   const { supabase, user, full, owner } = await requireMember(id);
 
-  const [{ data: a }, { data: entries }, { data: docs }] = await Promise.all([
+  const [{ data: a }, { data: entries }, { data: docs }, { data: recs }] = await Promise.all([
     supabase.from("appointments").select(APPT_SELECT).eq("id", apptId).eq("patient_id", id).single<Appointment>(),
     supabase
       .from("appointment_entries")
@@ -29,10 +30,31 @@ export default async function AppointmentPage({
       .eq("appointment_id", apptId)
       .order("created_at"),
     supabase.from("documents").select("*").eq("appointment_id", apptId).order("created_at"),
+    supabase
+      .from("recordings")
+      .select("id, status, error, duration_ms, transcript, suggested_summary, suggested_next_steps, suggested_points, applied_at, created_at, created_by, author:profiles!recordings_created_by_fkey(full_name, email)")
+      .eq("appointment_id", apptId)
+      .order("created_at"),
   ]);
   if (!a) notFound();
 
   const companion = a.companion ? personName(a.companion) : a.companion_name;
+
+  type RecRow = Omit<RecordingView, "author"> & { created_by: string | null; author: { full_name: string | null; email: string | null } | null };
+  const recordings = ((recs ?? []) as unknown as RecRow[]).map(({ author, created_by, ...r }) => ({
+    ...r,
+    author: created_by === user.id ? "você" : personName(author),
+  }));
+  const applyActions = Object.fromEntries(
+    recordings.map((r) => [
+      r.id,
+      {
+        consulta: applyRecording.bind(null, id, apptId, r.id, "consulta"),
+        anotacao: applyRecording.bind(null, id, apptId, r.id, "anotacao"),
+      },
+    ]),
+  );
+  const deleteActions = Object.fromEntries(recordings.map((r) => [r.id, deleteRecording.bind(null, id, apptId, r.id)]));
   const isPastOrNow = new Date(a.starts_at).getTime() < Date.now() + 3600_000;
 
   return (
@@ -107,6 +129,19 @@ export default async function AppointmentPage({
               )}
             </Empty>
           )}
+        </Section>
+
+        <Section title="Áudio da consulta">
+          <RecordingPanel
+            patientId={id}
+            appointmentId={apptId}
+            initial={recordings}
+            existingSummary={a.summary}
+            existingNextSteps={a.next_steps}
+            canEditAppointment={full}
+            applyActions={applyActions}
+            deleteActions={deleteActions}
+          />
         </Section>
 
         <Section title="Anotações">
