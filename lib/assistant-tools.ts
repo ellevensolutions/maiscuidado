@@ -5,6 +5,7 @@ import { CATEGORY_LABEL, KIND_LABEL, ROLE_LABEL, STATUS_LABEL } from "./labels";
 import { formatDateTime, formatPlainDate, fromLocalInput } from "./dates";
 import { notifyAppointmentChange } from "./notify";
 import type { AppointmentKind, AppointmentStatus, DocumentCategory, MemberRole } from "./types";
+import { WEEKDAYS, scheduleLabel, type Medication } from "./meds";
 
 /* ------------------------------------------------------------------ */
 /* Definições das ferramentas (o Claude só PROPÕE; a pessoa confirma)  */
@@ -88,6 +89,62 @@ const TOOL_DEFS: Record<string, Anthropic.Tool> = {
       required: ["anexo", "categoria", "titulo"],
     },
   },
+  criar_remedio: {
+    name: "criar_remedio",
+    description: "Propõe cadastrar um remédio na rotina, com horários e dias para os alertas.",
+    input_schema: {
+      type: "object",
+      properties: {
+        nome: { type: "string" },
+        dose: { type: "string", description: "Dose/posologia exatamente como dita (ex.: 50 mg · 1 comprimido)" },
+        como_tomar: { type: "string", description: "Ex.: em jejum, após o almoço" },
+        para_que: { type: "string" },
+        receitado_por: { type: "string" },
+        horarios: { type: "array", items: { type: "string" }, description: 'Horários "HH:MM" (Brasília). "De 8 em 8 horas" = três horários.' },
+        dias_semana: { type: "array", items: { type: "integer", minimum: 0, maximum: 6 }, description: "0=domingo ... 6=sábado. Omitir = todos os dias." },
+        inicio: { type: "string", description: '"AAAA-MM-DD". Omitir = hoje.' },
+        fim: { type: "string", description: '"AAAA-MM-DD". Omitir = uso contínuo. Para "por 7 dias", calcule a data.' },
+        se_necessario: { type: "boolean", description: "true = só quando precisar, sem horários/alertas" },
+        alertas: { type: "boolean", description: "Padrão true" },
+      },
+      required: ["nome"],
+    },
+  },
+  atualizar_remedio: {
+    name: "atualizar_remedio",
+    description: "Propõe alterar um remédio: dose, horários, dias, término, alertas, ou suspender (ativo=false).",
+    input_schema: {
+      type: "object",
+      properties: {
+        remedio_id: { type: "string" },
+        nome: { type: "string" },
+        dose: { type: "string" },
+        como_tomar: { type: "string" },
+        para_que: { type: "string" },
+        receitado_por: { type: "string" },
+        horarios: { type: "array", items: { type: "string" } },
+        dias_semana: { type: "array", items: { type: "integer", minimum: 0, maximum: 6 } },
+        fim: { type: "string" },
+        se_necessario: { type: "boolean" },
+        alertas: { type: "boolean" },
+        ativo: { type: "boolean", description: "false = suspender a partir de hoje" },
+      },
+      required: ["remedio_id"],
+    },
+  },
+  registrar_dose: {
+    name: "registrar_dose",
+    description: 'Propõe registrar que uma dose prevista foi tomada ou pulada. Use o "horario" da lista "Doses de hoje".',
+    input_schema: {
+      type: "object",
+      properties: {
+        remedio_id: { type: "string" },
+        horario: { type: "string", description: DATETIME_DESC },
+        status: { type: "string", enum: ["tomado", "pulado"] },
+      },
+      required: ["remedio_id", "horario", "status"],
+    },
+  },
   convidar_pessoa: {
     name: "convidar_pessoa",
     description: "Propõe convidar alguém para o prontuário (gera um link de convite).",
@@ -107,13 +164,16 @@ export type ActionName = keyof typeof TOOL_DEFS;
 
 /** Ferramentas disponíveis conforme o papel de quem pergunta. */
 export function toolsForRole(role: MemberRole): Anthropic.Tool[] {
-  if (role === "companion") return [TOOL_DEFS.registrar_anotacao, TOOL_DEFS.anexar_documento];
+  if (role === "companion") return [TOOL_DEFS.registrar_anotacao, TOOL_DEFS.anexar_documento, TOOL_DEFS.registrar_dose];
   const base = [
     TOOL_DEFS.criar_compromisso,
     TOOL_DEFS.atualizar_compromisso,
     TOOL_DEFS.registrar_anotacao,
     TOOL_DEFS.atualizar_ficha,
     TOOL_DEFS.anexar_documento,
+    TOOL_DEFS.criar_remedio,
+    TOOL_DEFS.atualizar_remedio,
+    TOOL_DEFS.registrar_dose,
   ];
   return role === "owner" ? [...base, TOOL_DEFS.convidar_pessoa] : base;
 }
@@ -121,10 +181,10 @@ export function toolsForRole(role: MemberRole): Anthropic.Tool[] {
 export function actionInstructions(role: MemberRole) {
   const allowed =
     role === "companion"
-      ? "registrar anotações e anexar documentos nas consultas que você acompanha"
+      ? "registrar anotações e anexar documentos nas consultas que você acompanha, e registrar doses de remédio tomadas ou puladas"
       : role === "owner"
-        ? "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos e convidar pessoas"
-        : "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha e anexar documentos";
+        ? "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar doses e convidar pessoas"
+        : "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios e registrar doses";
   return `AÇÕES
 Você também pode preparar ações no prontuário usando as ferramentas: ${allowed}.
 - Toda ação vira um cartão que a pessoa precisa CONFIRMAR. Nunca diga que já salvou; diga em uma frase o que preparou e peça para conferir e confirmar no cartão.
@@ -134,7 +194,9 @@ Você também pode preparar ações no prontuário usando as ferramentas: ${allo
 - Ficha: para medicamentos e alergias novos, prefira modo "acrescentar". Registre doses exatamente como ditas.
 - Documentos anexados: leia o arquivo, identifique o tipo (pedido médico, receita, resultado de exame, laudo, relatório, atestado), a data e o profissional, e proponha anexar_documento com um título claro. Se o documento combinar com um compromisso do prontuário, use o compromisso_id. Resuma em 1–2 frases o que o documento diz.
 - Várias ações numa só mensagem são permitidas (ex.: agendar e registrar preparo). Não faça ações que não foram pedidas, exceto anexar documentos enviados.
-- Não é possível excluir nada pelo assistente; para cancelar uma consulta, use status "cancelado".`;
+- Remédios: cadastre com criar_remedio (não na ficha). Horários sempre "HH:MM"; "de 12 em 12 horas a partir das 8" = ["08:00","20:00"]; "por 7 dias" = calcule o fim a partir do início. Se faltar horário e não for "se necessário", pergunte. Se a pessoa disser que tomou ou deu um remédio, use registrar_dose com o horário da dose de hoje mais próxima que ainda está sem registro.
+- Receita fotografada: além de anexar o documento, proponha criar_remedio para cada remédio da receita, com a posologia exatamente como escrita.
+- Não é possível excluir nada pelo assistente; para cancelar uma consulta, use status "cancelado"; para parar um remédio, use atualizar_remedio com ativo=false.`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -146,6 +208,7 @@ export type Preview = { title: string; lines: string[] };
 type Lookups = {
   appointments: Map<string, { title: string; starts_at: string; kind: AppointmentKind }>;
   members: Map<string, string>;
+  medications: Map<string, Medication>;
   attachments: { name: string }[];
 };
 
@@ -216,6 +279,49 @@ export function buildPreview(name: string, input: Record<string, unknown>, lk: L
           s("compromisso_id") ? `🔗 Na consulta ${appt(s("compromisso_id"))}` : "🔗 Documentos gerais",
           s("observacao"),
         ].filter(Boolean),
+      };
+    }
+    case "criar_remedio":
+    case "atualizar_remedio": {
+      const base = name === "atualizar_remedio" ? lk.medications.get(s("remedio_id")) : undefined;
+      const arr = (k: string) => (Array.isArray(input[k]) ? (input[k] as unknown[]) : undefined);
+      const times = arr("horarios")?.map(String);
+      const days = arr("dias_semana")?.map(Number);
+      const asNeeded = typeof input.se_necessario === "boolean" ? input.se_necessario : undefined;
+      const merged = base ? { ...base, ...(times ? { times } : {}), ...(days ? { days_of_week: days } : {}), ...(asNeeded !== undefined ? { as_needed: asNeeded } : {}) } : null;
+      const sched =
+        merged && (times || days || asNeeded !== undefined)
+          ? scheduleLabel(merged)
+          : !base
+            ? asNeeded
+              ? "Se necessário (sem alertas)"
+              : `${(times ?? []).sort().join(", ") || "sem horário"} · ${days && days.length && days.length < 7 ? days.sort().map((d) => WEEKDAYS[d]).join(", ") : "todos os dias"}`
+            : "";
+      const title =
+        name === "criar_remedio"
+          ? `Cadastrar remédio: ${s("nome")}`
+          : input.ativo === false
+            ? `Suspender: ${base?.name ?? "remédio não encontrado"}`
+            : input.ativo === true
+              ? `Voltar a usar: ${base?.name ?? "remédio não encontrado"}`
+              : `Alterar remédio: ${base?.name ?? "remédio não encontrado"}`;
+      return {
+        title,
+        lines: [
+          (s("dose") || s("como_tomar")) && `💊 ${[s("dose"), s("como_tomar")].filter(Boolean).join(" · ")}`,
+          sched && `🕒 ${sched}`,
+          s("fim") && /^\d{4}-\d{2}-\d{2}$/.test(s("fim")) ? `📅 até ${formatPlainDate(s("fim"))}` : name === "criar_remedio" && !asNeeded ? "📅 uso contínuo" : "",
+          s("para_que") && `Para: ${s("para_que")}`,
+          s("receitado_por") && `Receitado por ${s("receitado_por")}`,
+          input.alertas === false ? "🔕 sem alerta" : "",
+        ].filter(Boolean) as string[],
+      };
+    }
+    case "registrar_dose": {
+      const m = lk.medications.get(s("remedio_id"));
+      return {
+        title: `${s("status") === "pulado" ? "Registrar que pulou" : "Registrar que tomou"}: ${m?.name ?? "remédio não encontrado"}`,
+        lines: [`🕒 Dose de ${localLabel(s("horario"))}`, m?.dosage ?? ""].filter(Boolean),
       };
     }
     case "convidar_pessoa":
@@ -356,6 +462,72 @@ export async function executeAction(
         });
         if (error) return { ok: false, error: "Sem permissão para guardar este documento." };
         return { ok: true, message: `Documento guardado: ${str(input.titulo) ?? ""}`, url: folder === "geral" ? `/p/${patientId}/documentos` : `/p/${patientId}/agenda/${folder}` };
+      }
+
+      case "criar_remedio":
+      case "atualizar_remedio": {
+        const isNew = name === "criar_remedio";
+        const id = str(input.remedio_id);
+        if (!isNew && (!id || !UUID.test(id))) return { ok: false, error: "Remédio inválido." };
+        const row: Record<string, unknown> = {};
+        const setIf = (col: string, v: unknown) => {
+          if (v !== undefined && v !== null) row[col] = v;
+        };
+        setIf("name", str(input.nome));
+        setIf("dosage", str(input.dose));
+        setIf("instructions", str(input.como_tomar));
+        setIf("reason", str(input.para_que));
+        setIf("prescriber", str(input.receitado_por));
+        if (Array.isArray(input.horarios)) {
+          const times = [...new Set((input.horarios as unknown[]).map(String).map((t) => t.trim()))].sort();
+          if (times.some((t) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(t))) return { ok: false, error: "Horário inválido." };
+          row.times = times;
+        }
+        if (Array.isArray(input.dias_semana)) {
+          const days = [...new Set((input.dias_semana as unknown[]).map(Number))].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
+          row.days_of_week = days.length === 0 || days.length === 7 ? null : days;
+        }
+        if (typeof input.se_necessario === "boolean") {
+          row.as_needed = input.se_necessario;
+          if (input.se_necessario) row.times = [];
+        }
+        if (typeof input.alertas === "boolean") row.notify = input.alertas;
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+        const fim = str(input.fim);
+        if (fim) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(fim)) return { ok: false, error: "Data de término inválida." };
+          row.end_date = fim;
+        }
+        if (input.ativo === false) Object.assign(row, { active: false, end_date: today });
+        if (input.ativo === true) Object.assign(row, { active: true, end_date: fim ?? null });
+
+        if (isNew) {
+          if (!row.name) return { ok: false, error: "Informe o nome do remédio." };
+          const inicio = str(input.inicio);
+          row.start_date = inicio && /^\d{4}-\d{2}-\d{2}$/.test(inicio) ? inicio : today;
+          row.times ??= [];
+          if (!row.as_needed && !(row.times as string[]).length) return { ok: false, error: "Informe os horários ou marque 'se necessário'." };
+          const { data, error } = await supabase.from("medications").insert({ ...row, patient_id: patientId }).select("id, name").single();
+          if (error || !data) return { ok: false, error: "Sem permissão para cadastrar remédios." };
+          return { ok: true, message: `Remédio cadastrado: ${data.name}`, url: `/p/${patientId}/remedios` };
+        }
+        if (!Object.keys(row).length) return { ok: false, error: "Nada para alterar." };
+        const { data, error } = await supabase.from("medications").update(row).eq("id", id!).eq("patient_id", patientId).select("id, name");
+        if (error || !data?.length) return { ok: false, error: "Sem permissão para alterar este remédio." };
+        return { ok: true, message: `Remédio atualizado: ${data[0].name}`, url: `/p/${patientId}/remedios` };
+      }
+
+      case "registrar_dose": {
+        const id = str(input.remedio_id);
+        const when = fromLocalInputSafe(str(input.horario) ?? undefined);
+        const status = str(input.status);
+        if (!id || !UUID.test(id) || !when || (status !== "tomado" && status !== "pulado")) return { ok: false, error: "Dose inválida." };
+        const { error } = await supabase.from("medication_doses").upsert(
+          { medication_id: id, patient_id: patientId, scheduled_for: when, status, recorded_by: userId, recorded_at: new Date().toISOString() },
+          { onConflict: "medication_id,scheduled_for" },
+        );
+        if (error) return { ok: false, error: "Não foi possível registrar a dose." };
+        return { ok: true, message: status === "tomado" ? "Dose registrada como tomada." : "Dose registrada como pulada.", url: `/p/${patientId}/remedios` };
       }
 
       case "convidar_pessoa": {

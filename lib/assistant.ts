@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CATEGORY_LABEL, KIND_LABEL, ROLE_LABEL, STATUS_LABEL, personName } from "./labels";
 import { ageFrom, APP_TZ, formatDateTime, formatPlainDate, formatDate } from "./dates";
+import { dosesForDay, scheduleLabel, type DoseLog, type Medication } from "./meds";
 import type { AppointmentKind, AppointmentStatus, DocumentCategory, MemberRole, Patient, ProfileLite } from "./types";
 
 const MAX_CONTEXT_CHARS = 120_000;
@@ -13,7 +14,10 @@ const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+\n/g, "\n"
  * um acompanhante só enxerga as consultas em que foi indicado.
  */
 export async function buildRecordContext(supabase: SupabaseClient, patientId: string) {
-  const [patientQ, apptQ, entriesQ, docsQ, recQ, membersQ] = await Promise.all([
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: APP_TZ }).format(new Date());
+  const dayStart = new Date(`${today}T00:00:00-03:00`).toISOString();
+  const dayEnd = new Date(new Date(dayStart).getTime() + 24 * 3600_000).toISOString();
+  const [patientQ, apptQ, entriesQ, docsQ, recQ, membersQ, medsQ, dosesQ] = await Promise.all([
     supabase.from("patients").select("*").eq("id", patientId).single<Patient>(),
     supabase
       .from("appointments")
@@ -45,7 +49,16 @@ export async function buildRecordContext(supabase: SupabaseClient, patientId: st
       .from("patient_members")
       .select("user_id, role, relationship, profiles(full_name, email)")
       .eq("patient_id", patientId),
+    supabase.from("medications").select("*").eq("patient_id", patientId).order("active", { ascending: false }).order("name"),
+    supabase
+      .from("medication_doses")
+      .select("medication_id, scheduled_for, status, recorded_at, recorder:profiles!medication_doses_recorded_by_fkey(full_name, email)")
+      .eq("patient_id", patientId)
+      .gte("scheduled_for", dayStart)
+      .lt("scheduled_for", dayEnd),
   ]);
+  const meds = (medsQ.data ?? []) as Medication[];
+  const doseLogs = (dosesQ.data ?? []) as unknown as DoseLog[];
 
   const p = patientQ.data;
   if (!p) throw new Error("Prontuário não encontrado");
@@ -94,6 +107,15 @@ export async function buildRecordContext(supabase: SupabaseClient, patientId: st
   const members = (membersQ.data ?? []) as unknown as { user_id: string; role: MemberRole; relationship: string | null; profiles: ProfileLite | null }[];
   const age = ageFrom(p.birth_date);
 
+  const logByKey = new Map(doseLogs.map((l) => [`${l.medication_id}|${new Date(l.scheduled_for).getTime()}`, l]));
+  const medLine = (m: Medication) =>
+    `• ${m.name}${m.dosage ? ` — ${m.dosage}` : ""}${m.instructions ? ` — ${m.instructions}` : ""} — ${scheduleLabel(m)}${m.reason ? ` — para: ${m.reason}` : ""}${m.prescriber ? ` — receitado por ${m.prescriber}` : ""}${m.start_date ? ` — desde ${formatPlainDate(m.start_date)}` : ""}${m.end_date ? ` — até ${formatPlainDate(m.end_date)}` : " — uso contínuo"}${m.notify ? "" : " — sem alerta"} [id: ${m.id}]`;
+  const todayDoses = dosesForDay(meds, today).map((d) => {
+    const log = logByKey.get(`${d.med.id}|${new Date(d.scheduledISO).getTime()}`);
+    const state = log ? `${log.status === "tomado" ? "TOMOU" : "PULOU"} (registrado ${formatDateTime(log.recorded_at)}${log.recorder ? ` por ${personName(log.recorder)}` : ""})` : new Date(d.scheduledISO).getTime() < Date.now() ? "SEM REGISTRO" : "ainda vai tomar";
+    return `• ${d.time} — ${d.med.name}${d.med.dosage ? ` ${d.med.dosage}` : ""}: ${state} [remedio_id: ${d.med.id}, horario: ${today}T${d.time}]`;
+  });
+
   const sections = [
     `## Paciente\nNome: ${p.full_name}${age !== null ? ` · ${age} anos` : ""}${p.birth_date ? ` · nasc. ${formatPlainDate(p.birth_date)}` : ""}
 Alergias: ${clean(p.allergies) || "não registrado"}
@@ -103,6 +125,9 @@ Tipo sanguíneo: ${p.blood_type || "não registrado"}
 Plano de saúde: ${[p.health_plan, p.health_plan_number].filter(Boolean).join(" · ") || "não registrado"}
 Observações importantes: ${clean(p.emergency_notes) || "—"}`,
     `## Pessoas com acesso\n${members.map((m) => `• ${personName(m.profiles)} — ${ROLE_LABEL[m.role]}${m.relationship ? ` (${m.relationship})` : ""} [id: ${m.user_id}]`).join("\n") || "—"}`,
+    `## Remédios em uso (cadastro oficial de remédios e horários)\n${meds.filter((m) => m.active).map(medLine).join("\n") || "Nenhum cadastrado."}`,
+    `## Doses de hoje\n${todayDoses.join("\n") || "Nenhuma dose com horário hoje."}`,
+    ...(meds.some((m) => !m.active) ? [`## Remédios suspensos/encerrados\n${meds.filter((m) => !m.active).map(medLine).join("\n")}`] : []),
     `## Próximos compromissos (do mais próximo ao mais distante)\n${upcoming.map(fmtAppt).join("\n\n") || "Nenhum."}`,
     `## Histórico (do mais recente ao mais antigo)\n${past.map(fmtAppt).join("\n\n") || "Nenhum."}`,
     `## Documentos guardados (só os títulos; o conteúdo dos arquivos não está disponível)\n${
@@ -119,6 +144,7 @@ Observações importantes: ${clean(p.emergency_notes) || "—"}`,
     patientName: p.full_name,
     appointments: new Map(appts.map((a) => [a.id, { title: a.title, starts_at: a.starts_at, kind: a.kind }])),
     members: new Map(members.map((m) => [m.user_id, personName(m.profiles)])),
+    medications: new Map(meds.map((m) => [m.id, m])),
   };
 }
 
@@ -136,7 +162,7 @@ Responde dúvidas sobre o prontuário abaixo: próximas consultas e exames, quem
 
 REGRAS (siga sempre)
 1. Responda SOMENTE com base no prontuário e nos arquivos anexados na conversa. Nunca invente nomes, datas, doses, diagnósticos ou orientações. Se a informação não estiver registrada, diga claramente "Isso não está registrado no prontuário" e, se fizer sentido, sugira onde registrar.
-2. Remédios, sintomas e dores: informe apenas o que um profissional orientou e que está registrado, repetindo nome, dose e horário exatamente como escritos, citando a fonte (profissional e data da consulta ou da anotação). Não recomende, não ajuste e não substitua medicamentos por conta própria, nem dê orientação médica geral. Se não houver orientação registrada para a situação, diga isso e recomende falar com o médico responsável ou um farmacêutico.
+2. Remédios, sintomas e dores: informe apenas o que um profissional orientou e que está registrado, repetindo nome, dose e horário exatamente como escritos, citando a fonte (profissional e data da consulta ou da anotação, ou o cadastro de Remédios). A lista "Remédios em uso" é o cadastro oficial; se a ficha antiga divergir dela, mostre as duas. Não recomende, não ajuste e não substitua medicamentos por conta própria, nem dê orientação médica geral. Se não houver orientação registrada para a situação, diga isso e recomende falar com o médico responsável ou um farmacêutico.
 3. Sinais de alarme — por exemplo dor no peito, falta de ar, desmaio, confusão ou sonolência súbita, fraqueza ou dormência de um lado do corpo, fala enrolada, convulsão, sangramento importante, queda com batida na cabeça, febre alta que não cede, dor muito forte: comece a resposta orientando ligar 192 (SAMU) ou ir ao pronto-socorro imediatamente. Só depois mencione o que estiver registrado.
 4. Se houver informações conflitantes ou desatualizadas, mostre as duas com as datas e diga qual é a mais recente. "Resumo automático de áudio (ainda não revisado)" pode conter erros de transcrição: avise quando usar.
 5. Respostas curtas e diretas, para ler no celular, em português do Brasil. Datas no formato "qui, 18/12 às 14h". Use listas simples só quando ajudar. Sem tabelas.
