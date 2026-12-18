@@ -5,6 +5,7 @@ import { DocumentItem } from "@/components/DocumentItem";
 import { DocumentUpload } from "@/components/DocumentUpload";
 import { CATEGORY_LABEL } from "@/lib/labels";
 import { deleteDocument } from "../actions";
+import { ConfirmDelete } from "@/components/ConfirmDelete";
 import type { DocumentCategory, DocumentRow } from "@/lib/types";
 
 export default async function DocumentosPage({
@@ -27,7 +28,7 @@ export default async function DocumentosPage({
   if (cat && cat in CATEGORY_LABEL) query = query.eq("category", cat);
   if (q) query = query.ilike("title", `%${q.replace(/[%_]/g, "")}%`);
   const { data } = await query;
-  const docs = (data ?? []) as (DocumentRow & { uploaded_by: string | null })[];
+  const docs = (data ?? []) as DocumentRow[];
 
   const base = `/p/${id}/documentos`;
   const cats = Object.keys(CATEGORY_LABEL) as DocumentCategory[];
@@ -83,9 +84,7 @@ export default async function DocumentosPage({
                     </Link>
                   )}
                   {(full || d.uploaded_by === user.id) && (
-                    <form action={deleteDocument.bind(null, id, d.id, base)}>
-                      <button className="hover:text-red-600">excluir</button>
-                    </form>
+                    <ConfirmDelete compact action={deleteDocument.bind(null, id, d.id, base)} />
                   )}
                 </div>
               </li>

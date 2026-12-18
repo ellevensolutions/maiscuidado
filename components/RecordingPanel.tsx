@@ -246,13 +246,31 @@ export function RecordingPanel({
               applyToAppointment={applyActions[it.id].consulta}
               applyAsEntry={applyActions[it.id].anotacao}
               onDelete={async () => {
-                if (deleteActions[it.id]) await deleteActions[it.id]();
+                if (!deleteActions[it.id]) return;
+                if (!window.confirm("Descartar este áudio e a transcrição?")) return;
+                await deleteActions[it.id]();
                 setItems((prev) => prev.filter((x) => x.id !== it.id));
               }}
             />
           )}
 
           {it.status === "pronto" && it.applied_at && <p className="text-sm text-brand-700">✔ Resumo salvo no prontuário.</p>}
+
+          {deleteActions[it.id] && (it.applied_at || it.status === "erro") && (
+            <div className="text-right">
+              <button
+                type="button"
+                className="text-xs text-stone-500 hover:text-red-600"
+                onClick={async () => {
+                  if (!window.confirm("Excluir este áudio e a transcrição? O resumo já salvo na consulta continua.")) return;
+                  await deleteActions[it.id]();
+                  setItems((prev) => prev.filter((x) => x.id !== it.id));
+                }}
+              >
+                🗑 excluir áudio
+              </button>
+            </div>
+          )}
 
           {it.transcript && (
             <details className="text-sm">

@@ -142,14 +142,25 @@ export async function deleteEntry(patientId: string, apptId: string, entryId: st
 /* ------------------------------ Documentos ------------------------------ */
 
 export async function deleteDocument(patientId: string, docId: string, back: string) {
-  const { supabase } = await requireMember(patientId);
-  const { data: doc } = await supabase.from("documents").select("storage_path").eq("id", docId).single();
-  if (doc) {
-    await supabase.storage.from("documents").remove([doc.storage_path]);
-    await supabase.from("documents").delete().eq("id", docId);
-  }
+  const { supabase, user, full } = await requireMember(patientId);
+  const target = back.startsWith(`/p/${patientId}`) ? back : `/p/${patientId}/documentos`;
+  const { data: doc } = await supabase
+    .from("documents")
+    .select("storage_path, uploaded_by")
+    .eq("id", docId)
+    .eq("patient_id", patientId)
+    .single();
+  if (!doc) fail(target, "Documento não encontrado.");
+  if (!full && doc.uploaded_by !== user.id) fail(target, "Você só pode excluir documentos que você mesmo enviou.");
+
+  // Apaga o arquivo primeiro (a permissão do Storage depende do registro existir)
+  const { error: stErr } = await supabase.storage.from("documents").remove([doc.storage_path]);
+  if (stErr) fail(target, "Não foi possível excluir o arquivo. Tente de novo.");
+  const { error } = await supabase.from("documents").delete().eq("id", docId);
+  if (error) fail(target, "Não foi possível excluir o documento.");
+
   revalidatePath(`/p/${patientId}`, "layout");
-  redirect(back.startsWith(`/p/${patientId}`) ? back : `/p/${patientId}/documentos`);
+  redirect(target);
 }
 
 /* --------------------------- Família e convites --------------------------- */
@@ -242,12 +253,17 @@ export async function applyRecording(
 }
 
 export async function deleteRecording(patientId: string, apptId: string, recordingId: string) {
-  const { supabase } = await requireMember(patientId);
-  const { data: rec } = await supabase.from("recordings").select("storage_path").eq("id", recordingId).single();
-  if (rec) {
-    await supabase.storage.from("documents").remove([rec.storage_path]);
-    await supabase.from("recordings").delete().eq("id", recordingId);
-  }
+  const { supabase, user, full } = await requireMember(patientId);
+  const { data: rec } = await supabase
+    .from("recordings")
+    .select("storage_path, created_by")
+    .eq("id", recordingId)
+    .eq("patient_id", patientId)
+    .single();
+  if (!rec || (!full && rec.created_by !== user.id)) return;
+  const { error: stErr } = await supabase.storage.from("documents").remove([rec.storage_path]);
+  if (stErr) return;
+  await supabase.from("recordings").delete().eq("id", recordingId);
   revalidatePath(`/p/${patientId}/agenda/${apptId}`);
 }
 

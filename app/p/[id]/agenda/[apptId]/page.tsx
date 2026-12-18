@@ -7,8 +7,9 @@ import { DocumentUpload } from "@/components/DocumentUpload";
 import { APPT_SELECT } from "@/lib/queries";
 import { KIND_EMOJI, KIND_LABEL, STATUS_LABEL, personName } from "@/lib/labels";
 import { formatDateTime, formatTime } from "@/lib/dates";
-import { addEntry, applyRecording, deleteAppointment, deleteEntry, deleteRecording, setAppointmentStatus } from "../../actions";
+import { addEntry, applyRecording, deleteAppointment, deleteDocument, deleteEntry, deleteRecording, setAppointmentStatus } from "../../actions";
 import { RecordingPanel, type RecordingView } from "@/components/RecordingPanel";
+import { ConfirmDelete } from "@/components/ConfirmDelete";
 import type { Appointment, DocumentRow, Entry } from "@/lib/types";
 
 export default async function AppointmentPage({
@@ -54,7 +55,10 @@ export default async function AppointmentPage({
       },
     ]),
   );
-  const deleteActions = Object.fromEntries(recordings.map((r) => [r.id, deleteRecording.bind(null, id, apptId, r.id)]));
+  const canDeleteRec = new Set(((recs ?? []) as unknown as RecRow[]).filter((r) => full || r.created_by === user.id).map((r) => r.id));
+  const deleteActions = Object.fromEntries(
+    recordings.filter((r) => canDeleteRec.has(r.id)).map((r) => [r.id, deleteRecording.bind(null, id, apptId, r.id)]),
+  );
   const isPastOrNow = new Date(a.starts_at).getTime() < Date.now() + 3600_000;
 
   return (
@@ -173,11 +177,18 @@ export default async function AppointmentPage({
               (docs as DocumentRow[]).map((d) => (
                 <div key={d.id} className="space-y-1">
                   <DocumentItem d={d} />
-                  {d.category === "receita" && full && (
-                    <Link className="block px-2 text-xs font-medium text-brand-700 underline" href={`/p/${id}/assistente?receita=${d.id}`}>
-                      💊 Ler esta receita e cadastrar os remédios
-                    </Link>
-                  )}
+                  <div className="flex items-center justify-between px-2">
+                    {d.category === "receita" && full ? (
+                      <Link className="text-xs font-medium text-brand-700 underline" href={`/p/${id}/assistente?receita=${d.id}`}>
+                        💊 Ler esta receita e cadastrar os remédios
+                      </Link>
+                    ) : (
+                      <span />
+                    )}
+                    {(full || d.uploaded_by === user.id) && (
+                      <ConfirmDelete compact action={deleteDocument.bind(null, id, d.id, `/p/${id}/agenda/${apptId}`)} />
+                    )}
+                  </div>
                 </div>
               ))
             ) : (

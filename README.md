@@ -108,6 +108,10 @@ Não apague os registros DNS da Resend.
 - **Logs:** `az containerapp logs show -n maiscuidados -g rg-maiscuidados --follow`
 - **Sem espera no primeiro acesso:** `az containerapp update -n maiscuidados -g rg-maiscuidados --min-replicas 1` (sai da cota grátis; ~US$ 5–8/mês).
 
+## Exclusão de arquivos
+
+Rode `supabase/migrations/0004_exclusao_segura.sql`. Documentos, fotos e áudios podem ser excluídos (com confirmação em dois toques) por quem tem acesso completo ou por quem enviou. O arquivo no Storage só pode ser apagado por essas mesmas pessoas, e envios interrompidos podem ser limpos por quem tentou enviar.
+
 ## Remédios
 
 1. Rode `supabase/migrations/0003_remedios.sql` no SQL Editor.

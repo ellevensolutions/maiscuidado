@@ -56,6 +56,7 @@ export type DocumentRow = {
   size_bytes: number | null;
   notes: string | null;
   created_at: string;
+  uploaded_by?: string | null;
   uploader?: ProfileLite | null;
 };
 
