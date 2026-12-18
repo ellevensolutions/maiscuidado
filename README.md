@@ -17,7 +17,7 @@ Web app (PWA) para a família centralizar consultas, exames e documentos de quem
 | Família | Convites por link (WhatsApp/compartilhar), papéis e remoção. |
 | Push | Aviso de novo agendamento ou remarcação, aviso ao acompanhante indicado e lembretes **24h e 2h antes**. |
 | Áudio da consulta | Gravação no celular (ou envio de arquivo), transcrição em pt-BR pelo **Azure AI Speech em São Paulo** e resumo sugerido pelo **Claude** (o que foi dito, próximos passos e pontos de atenção). A pessoa revisa antes de salvar. |
-| Assistente | Perguntas por texto ou voz sobre o prontuário ("qual a próxima consulta?", "o que o médico orientou para dor?"). Responde **só com o que está registrado**, cita a fonte e orienta ligar 192 em sinais de alarme. Respeita o nível de acesso de quem pergunta. |
+| Assistente | Perguntas e **ações** por texto ou voz: agendar, remarcar, cancelar, marcar como realizada, registrar resumo e anotações, atualizar a ficha, convidar pessoas e **guardar fotos/PDFs** (o Claude lê o documento, identifica tipo, data e médico e sugere a consulta). Toda ação vira um **cartão para confirmar** antes de salvar. Responde só com o que está registrado e orienta 192 em sinais de alarme. Respeita o nível de acesso de quem usa. |
 
 ### Papéis
 
@@ -124,6 +124,8 @@ Não apague os registros DNS da Resend.
 
 - **Áudio:** o celular grava a 32 kbps (1 hora ≈ 15 MB; limite de 50 MB por arquivo) e envia para o bucket privado. O servidor transcreve com o *fast transcription* do Azure (com separação por pessoa), pede ao Claude um resumo estruturado e avisa por push quando fica pronto. Nada é gravado no prontuário sem revisão.
 - **Assistente:** a cada pergunta, o servidor monta o prontuário com o acesso de quem pergunta (RLS) e envia ao Claude com regras rígidas: só responde com o que está registrado, nunca sugere remédio ou dose, e orienta 192 em sinais de alarme. As perguntas por voz são transcritas e não ficam guardadas. "Ler em voz alta" usa a voz do próprio celular.
+- **Ações do assistente:** o Claude só *propõe* (ferramentas `criar_compromisso`, `atualizar_compromisso`, `registrar_anotacao`, `atualizar_ficha`, `anexar_documento`, `convidar_pessoa`). A execução acontece em `/api/assistente/[id]/executar`, depois da confirmação, com o cliente do usuário (RLS). Acompanhantes só anotam e anexam nas consultas que acompanham; só o administrador convida. Exclusões não são feitas pelo assistente.
+- **Anexos no chat:** fotos são reduzidas para 1600 px antes de ir para o Claude; PDFs até 6 MB. O arquivo original só é enviado ao Storage quando a pessoa confirma o cartão.
 - **Limites diários por pessoa:** 60 perguntas e 30 transcrições, ajustáveis por variáveis de ambiente. Uso registrado em `ai_usage`.
 
 ### Custos aproximados (uso familiar)
