@@ -416,7 +416,7 @@ export async function executeAction(
         const row = { ...apptRow(input, false), patient_id: patientId };
         const { data, error } = await supabase.from("appointments").insert(row).select().single();
         if (error || !data) return { ok: false, error: error?.message ?? "Não foi possível agendar." };
-        await notifyAppointmentChange(data, userId, "created");
+        // O push de novo compromisso sai do trigger appointments_push_new (migração 0005).
         return { ok: true, message: `Agendado: ${data.title} — ${formatDateTime(data.starts_at)}`, url: `/p/${patientId}/agenda/${data.id}` };
       }
 

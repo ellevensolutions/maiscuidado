@@ -78,7 +78,7 @@ export async function saveAppointment(patientId: string, apptId: string | null, 
   if (!apptId) {
     const { data, error } = await supabase.from("appointments").insert(row).select().single();
     if (error || !data) fail(back, error?.message ?? "Erro ao salvar.");
-    await notifyAppointmentChange(data, user.id, "created");
+    // O push de novo compromisso sai do trigger appointments_push_new (migração 0005).
     revalidatePath(`/p/${patientId}`, "layout");
     redirect(`/p/${patientId}/agenda/${data.id}`);
   }

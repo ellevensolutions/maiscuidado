@@ -65,3 +65,33 @@ export async function notifyAppointmentChange(
     console.error("notifyAppointmentChange", e);
   }
 }
+
+export type NewApptRow = {
+  id: string;
+  patient_id: string;
+  kind: AppointmentKind;
+  title: string;
+  specialty: string | null;
+  professional: string | null;
+  location: string | null;
+  starts_at: string;
+  preparation: string | null;
+  companion_user_id: string | null;
+  companion_name: string | null;
+  patients: { full_name: string | null } | null;
+};
+
+/** Texto do push de novo compromisso (trigger appointments_push_new). */
+export function newAppointmentPush(a: NewApptRow, companionLabel: string | null) {
+  const patient = a.patients?.full_name?.split(" ")[0] ?? "Paciente";
+  const label = KIND_LABEL[a.kind] ?? "Compromisso";
+  const what = [a.title, a.specialty, a.professional && a.professional !== a.title ? a.professional : null].filter(Boolean).join(" · ");
+  const lines = [
+    `${label}: ${what}`,
+    `📅 ${formatDateTime(a.starts_at)}`,
+    a.location ? `📍 ${a.location}` : null,
+    `👤 ${companionLabel ? `Acompanhante: ${companionLabel}` : "Sem acompanhante definido"}`,
+    a.preparation ? `Preparo: ${a.preparation}` : null,
+  ].filter(Boolean);
+  return { title: `Novo agendamento — ${patient}`, body: lines.join("\n"), url: appointmentUrl(a), tag: `appt-${a.id}` };
+}
