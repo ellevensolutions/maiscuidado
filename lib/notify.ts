@@ -90,7 +90,7 @@ export function newAppointmentPush(a: NewApptRow, companionLabel: string | null)
     `${label}: ${what}`,
     `📅 ${formatDateTime(a.starts_at)}`,
     a.location ? `📍 ${a.location}` : null,
-    `👤 ${companionLabel ? `Acompanhante: ${companionLabel}` : "Sem acompanhante definido"}`,
+    `👤 ${companionLabel ? `Acompanhante: ${companionLabel}` : "Sem acompanhante: quem vai acompanhar?"}`,
     a.preparation ? `Preparo: ${a.preparation}` : null,
   ].filter(Boolean);
   return { title: `Novo agendamento — ${patient}`, body: lines.join("\n"), url: appointmentUrl(a), tag: `appt-${a.id}` };
