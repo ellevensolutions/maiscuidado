@@ -240,7 +240,25 @@ function fromLocalInputSafe(v?: string) {
   return fromLocalInput(v);
 }
 
+/** Remédio novo sem horários válidos e sem "se necessário" vira "se necessário" (sem alertas). */
+export function normalizeMedInput(name: string, input: Record<string, unknown>): Record<string, unknown> {
+  if (name !== "criar_remedio" || input.se_necessario === true) return input;
+  const times = Array.isArray(input.horarios) ? (input.horarios as unknown[]).map(String).filter((t) => t.trim()) : [];
+  return times.length ? input : { ...input, horarios: [], se_necessario: true };
+}
+
+/** Traduz o erro do banco ao cadastrar/alterar remédio sem esconder a causa real. */
+function medDbError(error: { code?: string; message?: string } | null, fallback: string): string {
+  if (!error) return fallback;
+  console.error("[medications]", error.code, error.message);
+  if (error.code === "42P01" || error.code === "PGRST205" || /medications/.test(error.message ?? "") && /does not exist|schema cache/.test(error.message ?? ""))
+    return "A tabela de remédios não existe no banco: rode a migração 0003_remedios.sql no Supabase.";
+  if (error.code === "42501" || /row-level security/i.test(error.message ?? "")) return fallback;
+  return `${fallback} (${error.message ?? error.code})`;
+}
+
 export function buildPreview(name: string, input: Record<string, unknown>, lk: Lookups): Preview {
+  input = normalizeMedInput(name, input);
   const s = (k: string) => (typeof input[k] === "string" ? (input[k] as string).trim() : "");
   const appt = (id: string) => {
     const a = lk.appointments.get(id);
@@ -391,6 +409,7 @@ export async function executeAction(
   upload?: { path: string; mime: string | null; size: number | null },
 ): Promise<ExecResult> {
   const { patientId, userId } = ctx;
+  input = normalizeMedInput(name, input);
   try {
     switch (name) {
       case "criar_compromisso": {
@@ -516,7 +535,7 @@ export async function executeAction(
           if (!row.as_needed && !(row.times as string[]).length) return { ok: false, error: "Informe os horários ou marque 'se necessário'." };
           row.notify ??= true;
           const { data, error } = await supabase.from("medications").insert({ ...row, patient_id: patientId }).select("id, name").single();
-          if (error || !data) return { ok: false, error: "Sem permissão para cadastrar remédios." };
+          if (error || !data) return { ok: false, error: medDbError(error, "Sem permissão para cadastrar remédios.") };
           let extra = "";
           if (row.notify && !row.as_needed) {
             const { data: me } = await supabase.from("patient_members").select("med_alerts").eq("patient_id", patientId).eq("user_id", userId).single();
@@ -529,7 +548,7 @@ export async function executeAction(
         }
         if (!Object.keys(row).length) return { ok: false, error: "Nada para alterar." };
         const { data, error } = await supabase.from("medications").update(row).eq("id", id!).eq("patient_id", patientId).select("id, name");
-        if (error || !data?.length) return { ok: false, error: "Sem permissão para alterar este remédio." };
+        if (error || !data?.length) return { ok: false, error: medDbError(error, "Sem permissão para alterar este remédio.") };
         return { ok: true, message: `Remédio atualizado: ${data[0].name}`, url: `/p/${patientId}/remedios` };
       }
 
