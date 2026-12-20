@@ -446,7 +446,7 @@ export function AssistantChat({
       {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       {rec.error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{rec.error}</p>}
 
-      <div className="sticky bottom-20 z-10 space-y-2 rounded-2xl border border-stone-200 bg-white p-2 shadow-lg">
+      <div className="sticky bottom-2 z-10 space-y-2 rounded-2xl border border-stone-200 bg-white p-2 shadow-lg">
         {files.length > 0 && (
           <div className="flex flex-wrap gap-2 px-1">
             {files.map((f, k) => (

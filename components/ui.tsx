@@ -48,5 +48,5 @@ export function ErrorBox({ message }: { message?: string }) {
 }
 
 export function Main({ children }: { children: React.ReactNode }) {
-  return <main className="mx-auto max-w-3xl space-y-6 px-4 pb-28 pt-4">{children}</main>;
+  return <main className="mx-auto max-w-3xl space-y-6 px-4 pb-10 pt-4">{children}</main>;
 }
