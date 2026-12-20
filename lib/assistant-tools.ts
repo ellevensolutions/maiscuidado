@@ -151,11 +151,12 @@ const TOOL_DEFS: Record<string, Anthropic.Tool> = {
     input_schema: {
       type: "object",
       properties: {
+        nome: { type: "string", description: "Nome da pessoa convidada, como ela é chamada" },
         email: { type: "string" },
         papel: { type: "string", enum: ["family", "companion", "patient"] },
         parentesco: { type: "string" },
       },
-      required: ["email", "papel"],
+      required: ["nome", "email", "papel"],
     },
   },
 };
@@ -351,8 +352,8 @@ export function buildPreview(name: string, input: Record<string, unknown>, lk: L
     }
     case "convidar_pessoa":
       return {
-        title: `Convidar ${s("email")}`,
-        lines: [`Acesso: ${ROLE_LABEL[s("papel") as MemberRole] ?? s("papel")}`, s("parentesco") && `Parentesco: ${s("parentesco")}`].filter(Boolean) as string[],
+        title: `Convidar ${s("nome") || s("email")}`,
+        lines: [s("nome") && `E-mail: ${s("email")}`, `Acesso: ${ROLE_LABEL[s("papel") as MemberRole] ?? s("papel")}`, s("parentesco") && `Parentesco: ${s("parentesco")}`].filter(Boolean) as string[],
       };
     default:
       return { title: name, lines: [] };
@@ -573,11 +574,11 @@ export async function executeAction(
         }
         const { data, error } = await supabase
           .from("invitations")
-          .insert({ patient_id: patientId, email, role, relationship: str(input.parentesco) })
+          .insert({ patient_id: patientId, email, role, relationship: str(input.parentesco), full_name: str(input.nome) })
           .select("token")
           .single();
         if (error || !data) return { ok: false, error: "Só o administrador pode convidar." };
-        return { ok: true, message: `Convite criado para ${email}.`, inviteUrl: `${ctx.origin}/convite/${data.token}`, url: `/p/${patientId}/familia?convite=${data.token}` };
+        return { ok: true, message: `Convite criado para ${str(input.nome) ?? email}.`, inviteUrl: `${ctx.origin}/convite/${data.token}`, url: `/p/${patientId}/familia?convite=${data.token}` };
       }
 
       default:

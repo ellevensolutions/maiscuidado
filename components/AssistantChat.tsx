@@ -291,6 +291,7 @@ export function AssistantChat({
       const data = (await res.json()) as { ok: boolean; message?: string; error?: string; url?: string; inviteUrl?: string };
       if (!data.ok) throw new Error(data.error || "Não foi possível salvar.");
       updateProposal(mi, p.id, { status: "done", result: data });
+      router.refresh(); // as outras abas mostram o que acabou de ser salvo
     } catch (e) {
       if (uploadedPath) await supabase.storage.from("documents").remove([uploadedPath]);
       updateProposal(mi, p.id, { status: "error", result: { error: (e as Error).message } });
