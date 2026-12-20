@@ -1,4 +1,6 @@
 import "server-only";
+import { cleanIntensity, cleanList, cleanMood, moodOf } from "./journal";
+import { notifyJournalEntry } from "./journal-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type Anthropic from "@anthropic-ai/sdk";
 import { CATEGORY_LABEL, KIND_LABEL, ROLE_LABEL, STATUS_LABEL } from "./labels";
@@ -145,6 +147,23 @@ const TOOL_DEFS: Record<string, Anthropic.Tool> = {
       required: ["remedio_id", "horario", "status"],
     },
   },
+  registrar_relato: {
+    name: "registrar_relato",
+    description:
+      "Propõe registrar um relato no Diário de saúde: como a paciente está, sintomas, intensidade e remédios que precisou tomar. Use quando alguém contar como a paciente está se sentindo ou o que aconteceu com a saúde dela.",
+    input_schema: {
+      type: "object",
+      properties: {
+        texto: { type: "string", description: "O relato com as palavras da pessoa (primeira pessoa se for a paciente falando). Não resuma." },
+        humor: { type: "integer", minimum: 1, maximum: 5, description: "1 muito mal, 2 mal, 3 mais ou menos, 4 bem, 5 muito bem. Só se foi dito." },
+        sintomas: { type: "array", items: { type: "string" }, description: "Sintomas citados, curtos e em minúsculas." },
+        intensidade: { type: "string", enum: ["leve", "moderada", "forte"] },
+        remedios_tomados: { type: "array", items: { type: "string" }, description: "Remédios que tomou por causa disso." },
+        quando: { type: "string", description: `Quando aconteceu, se não foi agora. ${DATETIME_DESC}` },
+      },
+      required: ["texto"],
+    },
+  },
   convidar_pessoa: {
     name: "convidar_pessoa",
     description: "Propõe convidar alguém para o prontuário (gera um link de convite).",
@@ -165,7 +184,7 @@ export type ActionName = keyof typeof TOOL_DEFS;
 
 /** Ferramentas disponíveis conforme o papel de quem pergunta. */
 export function toolsForRole(role: MemberRole): Anthropic.Tool[] {
-  if (role === "companion") return [TOOL_DEFS.registrar_anotacao, TOOL_DEFS.anexar_documento, TOOL_DEFS.registrar_dose];
+  if (role === "companion") return [TOOL_DEFS.registrar_anotacao, TOOL_DEFS.anexar_documento, TOOL_DEFS.registrar_dose, TOOL_DEFS.registrar_relato];
   const base = [
     TOOL_DEFS.criar_compromisso,
     TOOL_DEFS.atualizar_compromisso,
@@ -175,6 +194,7 @@ export function toolsForRole(role: MemberRole): Anthropic.Tool[] {
     TOOL_DEFS.criar_remedio,
     TOOL_DEFS.atualizar_remedio,
     TOOL_DEFS.registrar_dose,
+    TOOL_DEFS.registrar_relato,
   ];
   return role === "owner" ? [...base, TOOL_DEFS.convidar_pessoa] : base;
 }
@@ -182,10 +202,10 @@ export function toolsForRole(role: MemberRole): Anthropic.Tool[] {
 export function actionInstructions(role: MemberRole) {
   const allowed =
     role === "companion"
-      ? "registrar anotações e anexar documentos nas consultas que você acompanha, e registrar doses de remédio tomadas ou puladas"
+      ? "registrar anotações e anexar documentos nas consultas que você acompanha, registrar doses de remédio tomadas ou puladas e registrar relatos no Diário de saúde"
       : role === "owner"
-        ? "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar doses e convidar pessoas"
-        : "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios e registrar doses";
+        ? "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar doses, registrar relatos no Diário de saúde e convidar pessoas"
+        : "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar doses e registrar relatos no Diário de saúde";
   return `AÇÕES
 Você também pode preparar ações no prontuário usando as ferramentas: ${allowed}.
 - Toda ação vira um cartão que a pessoa precisa CONFIRMAR. Nunca diga que já salvou; diga em uma frase o que preparou e peça para conferir e confirmar no cartão.
@@ -196,6 +216,7 @@ Você também pode preparar ações no prontuário usando as ferramentas: ${allo
 - Documentos anexados: leia o arquivo, identifique o tipo (pedido médico, receita, resultado de exame, laudo, relatório, atestado), a data e o profissional, e proponha anexar_documento com um título claro. Se o documento combinar com um compromisso do prontuário, use o compromisso_id. Resuma em 1–2 frases o que o documento diz.
 - Várias ações numa só mensagem são permitidas (ex.: agendar e registrar preparo). Não faça ações que não foram pedidas, exceto anexar documentos enviados.
 - Remédios: cadastre com criar_remedio (não na ficha). Horários sempre "HH:MM"; "de 12 em 12 horas a partir das 8" = ["08:00","20:00"]; "por 7 dias" = calcule o fim a partir do início. Se faltar horário e não for "se necessário", pergunte. Se a pessoa disser que tomou ou deu um remédio, use registrar_dose com o horário da dose de hoje mais próxima que ainda está sem registro.
+- DIÁRIO DE SAÚDE: quando alguém contar como a paciente está ou o que sentiu ("hoje tive tontura forte", "estou bem melhor da depressão"), proponha registrar_relato com as palavras da pessoa, o humor, os sintomas e a intensidade que ela disse (não deduza o que não foi dito). Se ela disse que tomou um remédio que tem dose prevista hoje, proponha também registrar_dose. Acolha numa frase; em sinais de alarme (dor no peito, falta de ar forte, desmaio, fala enrolada, queda com batida na cabeça, pensamentos de se machucar), oriente ligar 192 (ou CVV 188 para apoio emocional) antes de qualquer outra coisa.
 - RECEITA MÉDICA (anexada ou já guardada): é prioridade. Faça sempre:
   1) Em 2–4 linhas, diga o que leu: profissional, data e a lista de remédios com a posologia como está escrita.
   2) Se o arquivo foi anexado agora (e não está marcado como já guardado), proponha anexar_documento com categoria "receita" e título "Receita — <profissional> — <data>".
@@ -348,6 +369,21 @@ export function buildPreview(name: string, input: Record<string, unknown>, lk: L
       return {
         title: `${s("status") === "pulado" ? "Registrar que pulou" : "Registrar que tomou"}: ${m?.name ?? "remédio não encontrado"}`,
         lines: [`🕒 Dose de ${localLabel(s("horario"))}`, m?.dosage ?? ""].filter(Boolean),
+      };
+    }
+    case "registrar_relato": {
+      const m = moodOf(cleanMood(input.humor));
+      const sy = cleanList(input.sintomas);
+      const md = cleanList(input.remedios_tomados);
+      const it = cleanIntensity(input.intensidade);
+      return {
+        title: `Registrar no Diário${m ? `: ${m.emoji} ${m.label}` : ""}`,
+        lines: [
+          `"${s("texto")}"`,
+          sy.length ? `Sintomas: ${sy.join(", ")}${it ? ` (${it})` : ""}` : it ? `Intensidade: ${it}` : "",
+          md.length ? `💊 Tomou: ${md.join(", ")}` : "",
+          s("quando") ? `🕒 ${localLabel(s("quando"))}` : "",
+        ].filter(Boolean),
       };
     }
     case "convidar_pessoa":
@@ -564,6 +600,30 @@ export async function executeAction(
         );
         if (error) return { ok: false, error: "Não foi possível registrar a dose." };
         return { ok: true, message: status === "tomado" ? "Dose registrada como tomada." : "Dose registrada como pulada.", url: `/p/${patientId}/remedios` };
+      }
+
+      case "registrar_relato": {
+        const body = str(input.texto);
+        if (!body) return { ok: false, error: "Relato vazio." };
+        const when = fromLocalInputSafe(str(input.quando) ?? undefined);
+        const row = {
+          patient_id: patientId,
+          author_id: userId,
+          body: body.slice(0, 4000),
+          mood: cleanMood(input.humor),
+          symptoms: cleanList(input.sintomas).map((x) => x.toLowerCase()),
+          intensity: cleanIntensity(input.intensidade),
+          meds_taken: cleanList(input.remedios_tomados),
+          source: "assistente",
+          ...(when && new Date(when).getTime() <= Date.now() + 5 * 60_000 ? { occurred_at: when } : {}),
+        };
+        const { data, error } = await supabase.from("journal_entries").insert(row).select("id, patient_id, body, mood, symptoms, intensity, meds_taken").single();
+        if (error || !data) {
+          console.error("[journal]", error?.code, error?.message);
+          return { ok: false, error: error?.message?.includes("journal_entries") ? "Rode a migração 0007_diario.sql no Supabase." : "Não foi possível salvar o relato." };
+        }
+        await notifyJournalEntry(data, userId);
+        return { ok: true, message: "Relato salvo no Diário.", url: `/p/${patientId}/diario#r-${data.id}` };
       }
 
       case "convidar_pessoa": {

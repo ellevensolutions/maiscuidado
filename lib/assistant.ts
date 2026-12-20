@@ -1,4 +1,5 @@
 import "server-only";
+import { journalLine, type JournalEntry } from "./journal";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CATEGORY_LABEL, KIND_LABEL, ROLE_LABEL, STATUS_LABEL, personName } from "./labels";
 import { ageFrom, APP_TZ, formatDateTime, formatPlainDate, formatDate } from "./dates";
@@ -17,7 +18,7 @@ export async function buildRecordContext(supabase: SupabaseClient, patientId: st
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: APP_TZ }).format(new Date());
   const dayStart = new Date(`${today}T00:00:00-03:00`).toISOString();
   const dayEnd = new Date(new Date(dayStart).getTime() + 24 * 3600_000).toISOString();
-  const [patientQ, apptQ, entriesQ, docsQ, recQ, membersQ, medsQ, dosesQ] = await Promise.all([
+  const [patientQ, apptQ, entriesQ, docsQ, recQ, membersQ, medsQ, dosesQ, journalQ] = await Promise.all([
     supabase.from("patients").select("*").eq("id", patientId).single<Patient>(),
     supabase
       .from("appointments")
@@ -56,6 +57,13 @@ export async function buildRecordContext(supabase: SupabaseClient, patientId: st
       .eq("patient_id", patientId)
       .gte("scheduled_for", dayStart)
       .lt("scheduled_for", dayEnd),
+    supabase
+      .from("journal_entries")
+      .select("occurred_at, body, mood, symptoms, intensity, meds_taken, author:profiles!journal_entries_author_id_fkey(full_name, email)")
+      .eq("patient_id", patientId)
+      .gte("occurred_at", new Date(Date.now() - 60 * 864e5).toISOString())
+      .order("occurred_at", { ascending: false })
+      .limit(120),
   ]);
   const meds = (medsQ.data ?? []) as Medication[];
   const doseLogs = (dosesQ.data ?? []) as unknown as DoseLog[];
@@ -127,6 +135,11 @@ Observações importantes: ${clean(p.emergency_notes) || "—"}`,
     `## Pessoas com acesso\n${members.map((m) => `• ${personName(m.profiles)} — ${ROLE_LABEL[m.role]}${m.relationship ? ` (${m.relationship})` : ""} [id: ${m.user_id}]`).join("\n") || "—"}`,
     `## Remédios em uso (cadastro oficial de remédios e horários)\n${meds.filter((m) => m.active).map(medLine).join("\n") || "Nenhum cadastrado."}`,
     `## Doses de hoje\n${todayDoses.join("\n") || "Nenhuma dose com horário hoje."}`,
+    `## Diário de saúde — relatos dos últimos 60 dias (do mais recente ao mais antigo)\n${
+      ((journalQ.data ?? []) as unknown as (Pick<JournalEntry, "occurred_at" | "body" | "mood" | "symptoms" | "intensity" | "meds_taken"> & { author: ProfileLite | null })[])
+        .map((j) => `• ${formatDateTime(j.occurred_at)} — ${personName(j.author)}${journalLine(j) ? ` — ${journalLine(j)}` : ""}: "${clean(j.body)}"`)
+        .join("\n") || "Nenhum relato."
+    }`,
     ...(meds.some((m) => !m.active) ? [`## Remédios suspensos/encerrados\n${meds.filter((m) => !m.active).map(medLine).join("\n")}`] : []),
     `## Próximos compromissos (do mais próximo ao mais distante)\n${upcoming.map(fmtAppt).join("\n\n") || "Nenhum."}`,
     `## Histórico (do mais recente ao mais antigo)\n${past.map(fmtAppt).join("\n\n") || "Nenhum."}`,
