@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { requireMember } from "@/lib/access";
 import { fromLocalInput } from "@/lib/dates";
 import { notifyAppointmentChange } from "@/lib/notify";
+import { cleanIntensity, cleanList, cleanMood } from "@/lib/journal";
+import { notifyJournalEntry } from "@/lib/journal-server";
 import type { AppointmentKind, AppointmentStatus, MemberRole } from "@/lib/types";
 
 const str = (fd: FormData, k: string) => {
@@ -368,4 +370,41 @@ export async function setMyMedAlerts(patientId: string, on: boolean) {
   const { supabase } = await requireMember(patientId);
   await supabase.rpc("set_med_alerts", { p_patient: patientId, p_on: on });
   revalidatePath(`/p/${patientId}/remedios`);
+}
+
+// ---------------------------------------------------------------------------
+// Diário de saúde
+
+export async function createJournalEntry(patientId: string, fd: FormData) {
+  const { supabase, user } = await requireMember(patientId);
+  const back = `/p/${patientId}/diario`;
+  const body = str(fd, "body");
+  if (!body) fail(back, "Escreva ou fale o relato.");
+  const occurred = fromLocalInput(str(fd, "occurred_at"));
+  const source = str(fd, "source");
+  const row = {
+    patient_id: patientId,
+    author_id: user.id,
+    body: body.slice(0, 4000),
+    mood: cleanMood(str(fd, "mood")),
+    symptoms: cleanList(fd.getAll("symptoms").map(String).concat(cleanList(str(fd, "symptoms_other") ?? ""))).map((s) => s.toLowerCase()),
+    intensity: cleanIntensity(str(fd, "intensity")),
+    meds_taken: cleanList(str(fd, "meds_taken") ?? ""),
+    source: source === "voz" ? "voz" : "texto",
+    ...(occurred && new Date(occurred).getTime() <= Date.now() + 5 * 60_000 ? { occurred_at: occurred } : {}),
+  };
+  const { data, error } = await supabase.from("journal_entries").insert(row).select("id, patient_id, body, mood, symptoms, intensity, meds_taken").single();
+  if (error || !data) fail(back, error?.message.includes("journal_entries") ? "Rode a migração 0007_diario.sql no Supabase." : (error?.message ?? "Não foi possível salvar."));
+  await notifyJournalEntry(data, user.id);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`${back}?salvo=1`);
+}
+
+export async function deleteJournalEntry(patientId: string, entryId: string) {
+  const { supabase } = await requireMember(patientId);
+  const back = `/p/${patientId}/diario`;
+  const { data, error } = await supabase.from("journal_entries").delete().eq("id", entryId).eq("patient_id", patientId).select("id");
+  if (error || !data?.length) fail(back, "Só quem escreveu (ou o administrador) pode apagar este relato.");
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(back);
 }

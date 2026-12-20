@@ -11,7 +11,7 @@ export function PatientNav({ patientId }: { patientId: string }) {
     { href: `${base}/remedios`, label: "Remédios", icon: "💊" },
     { href: `${base}/assistente`, label: "Assistente", icon: "✨" },
     { href: `${base}/documentos`, label: "Docs", icon: "📄" },
-    { href: `${base}/familia`, label: "Família", icon: "👥" },
+    { href: `${base}/diario`, label: "Diário", icon: "📓" },
   ];
   return (
     <nav

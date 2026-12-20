@@ -41,7 +41,15 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
 
   return (
     <>
-      <TopBar title={patient.full_name} back="/" />
+      <TopBar
+        title={patient.full_name}
+        back="/"
+        right={
+          <Link href={`/p/${id}/familia`} className="btn-secondary px-3 py-2 text-sm">
+            👥 Família
+          </Link>
+        }
+      />
       <Main>
         <div className="card space-y-3">
           <div className="flex items-center justify-between">
@@ -81,6 +89,15 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
             <p className="text-xs text-stone-500">Doses pendentes de hoje. As já registradas ficam na tela Remédios.</p>
           </Section>
         )}
+
+        <Link href={`/p/${id}/diario?novo=1`} className="card flex items-center gap-3 hover:border-brand-500">
+          <span className="text-2xl">📓</span>
+          <span className="flex-1">
+            <span className="block font-semibold">Como está hoje?</span>
+            <span className="block text-sm text-stone-600">Conte no Diário, falando ou escrevendo: sintomas, humor, remédios que precisou tomar.</span>
+          </span>
+          <span className="text-stone-400">›</span>
+        </Link>
 
         <Link href={`/p/${id}/assistente`} className="card flex items-center gap-3 border-brand-100 bg-brand-50 hover:border-brand-500">
           <span className="text-2xl">✨</span>
