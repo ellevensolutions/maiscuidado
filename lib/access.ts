@@ -1,17 +1,28 @@
 import "server-only";
+import { cache } from "react";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "./supabase/server";
 import type { MemberRole } from "./types";
 
-export async function requireUser() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
-  return { supabase, user };
-}
+export type SessionUser = { id: string; email: string | null };
 
-/** Garante que o usuário é membro do paciente e devolve o papel. */
-export async function requireMember(patientId: string) {
+/**
+ * Usuário da sessão. `getClaims()` confere o token localmente (chaves de assinatura
+ * do Supabase, em cache), sem ida ao servidor de autenticação a cada página.
+ * `cache()` faz layout e página da mesma navegação reaproveitarem o resultado.
+ * As permissões de verdade continuam no banco (RLS).
+ */
+export const requireUser = cache(async () => {
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  const claims = data?.claims;
+  if (!claims?.sub) redirect("/login");
+  const user: SessionUser = { id: claims.sub, email: (claims.email as string | undefined) ?? null };
+  return { supabase, user };
+});
+
+/** Garante que o usuário é membro do paciente e devolve o papel (uma consulta por navegação). */
+export const requireMember = cache(async (patientId: string) => {
   const { supabase, user } = await requireUser();
   const { data } = await supabase
     .from("patient_members")
@@ -28,4 +39,4 @@ export async function requireMember(patientId: string) {
     full: role !== "companion",
     owner: role === "owner",
   };
-}
+});

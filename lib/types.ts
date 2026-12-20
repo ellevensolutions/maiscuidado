@@ -16,7 +16,7 @@ export type Patient = {
   emergency_notes: string | null;
 };
 
-export type ProfileLite = { full_name: string | null; email: string | null };
+export type ProfileLite = { full_name: string | null; email: string | null; phone?: string | null };
 
 export type Member = {
   user_id: string;

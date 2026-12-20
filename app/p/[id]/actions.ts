@@ -172,9 +172,10 @@ export async function createInvitation(patientId: string, fd: FormData) {
   const email = str(fd, "email")?.toLowerCase();
   const role = (str(fd, "role") ?? "family") as MemberRole;
   if (!email || role === "owner") fail(back, "Dados do convite inválidos.");
+  if (!str(fd, "full_name")) fail(back, "Informe o nome da pessoa convidada.");
   const { data, error } = await supabase
     .from("invitations")
-    .insert({ patient_id: patientId, email, role, relationship: str(fd, "relationship") })
+    .insert({ patient_id: patientId, email, role, relationship: str(fd, "relationship"), full_name: str(fd, "full_name") })
     .select("token")
     .single();
   if (error || !data) fail(back, error?.message ?? "Erro ao criar convite.");
@@ -196,6 +197,24 @@ export async function changeMemberRole(patientId: string, userId: string, fd: Fo
   if (!role) return;
   await supabase.from("patient_members").update({ role }).eq("patient_id", patientId).eq("user_id", userId);
   revalidatePath(`/p/${patientId}/familia`);
+}
+
+export async function updateMember(patientId: string, userId: string, fd: FormData) {
+  const { supabase, owner } = await requireMember(patientId);
+  const back = `/p/${patientId}/familia`;
+  if (!owner) fail(back, "Somente o administrador pode editar participantes.");
+  const full_name = str(fd, "full_name");
+  if (!full_name) fail(back, "Informe o nome.");
+  const { error } = await supabase.rpc("admin_update_member", {
+    p_patient: patientId,
+    p_user: userId,
+    p_full_name: full_name,
+    p_relationship: str(fd, "relationship") ?? "",
+    p_phone: str(fd, "phone") ?? "",
+  });
+  if (error) fail(back, error.message.includes("admin_update_member") ? "Rode a migração 0006_nomes_membros.sql no Supabase." : error.message);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(back);
 }
 
 export async function removeMember(patientId: string, userId: string) {

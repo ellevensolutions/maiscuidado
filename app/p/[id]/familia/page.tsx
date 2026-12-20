@@ -5,10 +5,10 @@ import { MEMBER_SELECT } from "@/lib/queries";
 import { ROLE_HELP, ROLE_LABEL, personName } from "@/lib/labels";
 import { formatDate } from "@/lib/dates";
 import { appOrigin } from "@/lib/url";
-import { changeMemberRole, createInvitation, removeMember, revokeInvitation } from "../actions";
+import { changeMemberRole, createInvitation, removeMember, revokeInvitation, updateMember } from "../actions";
 import type { Member, MemberRole } from "@/lib/types";
 
-type Invite = { id: string; email: string; role: MemberRole; relationship: string | null; token: string; expires_at: string; accepted_at: string | null };
+type Invite = { id: string; email: string; full_name: string | null; role: MemberRole; relationship: string | null; token: string; expires_at: string; accepted_at: string | null };
 
 export default async function FamiliaPage({
   params,
@@ -54,6 +54,23 @@ export default async function FamiliaPage({
                     </div>
                   </div>
                 </div>
+                {owner && (
+                  <details className="group">
+                    <summary className="cursor-pointer list-none text-sm font-medium text-brand-700">✏️ Editar dados</summary>
+                    <form action={updateMember.bind(null, id, m.user_id)} className="mt-2 space-y-2">
+                      <Field label="Nome">
+                        <input name="full_name" className="input" required defaultValue={m.profiles?.full_name ?? ""} placeholder="Nome completo" />
+                      </Field>
+                      <Field label="Parentesco / função">
+                        <input name="relationship" className="input" defaultValue={m.relationship ?? ""} placeholder="filha, cuidador..." />
+                      </Field>
+                      <Field label="Telefone">
+                        <input name="phone" type="tel" className="input" defaultValue={m.profiles?.phone ?? ""} placeholder="(11) 9...." />
+                      </Field>
+                      <button className="btn-primary w-full py-2 text-sm">Salvar dados</button>
+                    </form>
+                  </details>
+                )}
                 {owner && m.user_id !== user.id && (
                   <div className="flex gap-2">
                     <form action={changeMemberRole.bind(null, id, m.user_id)} className="flex flex-1 gap-2">
@@ -82,13 +99,16 @@ export default async function FamiliaPage({
               <div className="card space-y-3 border-brand-500 bg-brand-50">
                 <p className="font-semibold">Convite criado! Envie o link abaixo:</p>
                 <code className="block break-all rounded-lg bg-white p-2 text-xs">{`${origin}/convite/${convite}`}</code>
-                <ShareInvite url={`${origin}/convite/${convite}`} patientName={patientName} roleLabel={ROLE_LABEL[pending.find((i) => i.token === convite)?.role ?? "family"]} />
+                <ShareInvite url={`${origin}/convite/${convite}`} patientName={patientName} roleLabel={ROLE_LABEL[pending.find((i) => i.token === convite)?.role ?? "family"]} inviteeName={pending.find((i) => i.token === convite)?.full_name} />
                 <p className="text-xs text-stone-600">A pessoa precisa entrar com o mesmo e-mail informado no convite.</p>
               </div>
             )}
 
             <Section title="Convidar pessoa">
               <form action={createInvitation.bind(null, id)} className="card space-y-3">
+                <Field label="Nome">
+                  <input name="full_name" className="input" required placeholder="Ex.: Cristina Adolfs" autoComplete="off" />
+                </Field>
                 <Field label="E-mail">
                   <input name="email" type="email" className="input" required placeholder="irma@email.com" />
                 </Field>
@@ -121,7 +141,8 @@ export default async function FamiliaPage({
                       <li key={i.id} className="card space-y-2">
                         <div className="flex items-center justify-between">
                           <div>
-                            <div className="font-medium">{i.email}</div>
+                            <div className="font-medium">{i.full_name || i.email}</div>
+                            {i.full_name && <div className="text-sm text-stone-500">{i.email}</div>}
                             <div className="text-sm text-stone-500">
                               {ROLE_LABEL[i.role]} · {expired ? "expirado" : `válido até ${formatDate(i.expires_at)}`}
                             </div>
@@ -130,7 +151,7 @@ export default async function FamiliaPage({
                             <button className="text-sm text-red-600">Cancelar</button>
                           </form>
                         </div>
-                        {!expired && <ShareInvite url={url} patientName={patientName} roleLabel={ROLE_LABEL[i.role]} />}
+                        {!expired && <ShareInvite url={url} patientName={patientName} roleLabel={ROLE_LABEL[i.role]} inviteeName={i.full_name} />}
                       </li>
                     );
                   })}

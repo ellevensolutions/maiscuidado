@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
 
-export function ShareInvite({ url, patientName, roleLabel }: { url: string; patientName: string; roleLabel: string }) {
+export function ShareInvite({ url, patientName, roleLabel, inviteeName }: { url: string; patientName: string; roleLabel: string; inviteeName?: string | null }) {
   const [copied, setCopied] = useState(false);
-  const text = `Olá! Te convidei para acompanhar ${patientName} no Mais Cuidados (${roleLabel}). Acesse: ${url}`;
+  const first = inviteeName?.trim().split(/\s+/)[0];
+  const text = `Olá${first ? `, ${first}` : ""}! Te convidei para acompanhar ${patientName} no Mais Cuidados (${roleLabel}). Acesse: ${url}`;
   async function share() {
     if (navigator.share) {
       try {
