@@ -8,13 +8,14 @@ import { PatientNav } from "@/components/PatientNav";
  */
 export default async function PatientLayout({ children, params }: { children: React.ReactNode; params: Promise<{ id: string }> }) {
   const { id } = await params;
-  await requireMember(id);
+  const { simple } = await requireMember(id);
   return (
-    <div className="flex h-dvh flex-col overflow-hidden">
+    <div className={`flex h-dvh flex-col overflow-hidden ${simple ? "simple-mode" : ""}`}>
+      {simple && <style>{"html{font-size:118.75%}body{font-size:20px}"}</style>}
       <div id="app-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
         {children}
       </div>
-      <PatientNav patientId={id} />
+      <PatientNav patientId={id} simple={simple} />
     </div>
   );
 }

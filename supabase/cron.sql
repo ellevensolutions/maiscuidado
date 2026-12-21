@@ -18,7 +18,7 @@ select cron.schedule(
 );
 
 -- 2) Remédios — o banco confere a cada minuto e SÓ chama o app quando há dose
---    no horário (ou dose de ~30 min atrás para o aviso de atraso).
+--    no horário. O aviso só informa (não cobra confirmação).
 --    Assim o app continua dormindo no resto do tempo.
 select cron.schedule(
   'maiscuidados-remedios',
@@ -28,8 +28,7 @@ select cron.schedule(
     url := 'https://www.maiscuidados.app/api/cron/medications',
     headers := jsonb_build_object('Authorization', 'Bearer SEU_CRON_SECRET')
   )
-  where exists (select 1 from public.medication_doses_between(now() - interval '1 minute', now() + interval '1 minute'))
-     or exists (select 1 from public.medication_doses_between(now() - interval '31 minutes', now() - interval '29 minutes'));
+  where exists (select 1 from public.medication_doses_between(now() - interval '1 minute', now() + interval '1 minute'));
   $$
 );
 

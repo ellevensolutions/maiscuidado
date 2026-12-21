@@ -10,7 +10,7 @@ import { setMyMedAlerts } from "../actions";
 export default async function RemediosPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ erro?: string }> }) {
   const { id } = await params;
   const { erro } = await searchParams;
-  const { supabase, user, full } = await requireMember(id);
+  const { supabase, user, full, simple } = await requireMember(id);
   const [{ meds, logs, day }, { data: me }] = await Promise.all([
     loadMedsForDay(supabase, id),
     supabase.from("patient_members").select("med_alerts").eq("patient_id", id).eq("user_id", user.id).single(),
@@ -18,6 +18,44 @@ export default async function RemediosPage({ params, searchParams }: { params: P
   const active = meds.filter((m) => m.active);
   const inactive = meds.filter((m) => !m.active);
   const alertsOn = Boolean(me?.med_alerts);
+
+  if (simple) {
+    return (
+      <>
+        <TopBar title="Meus remédios" />
+        <Main>
+          <ErrorBox message={erro} />
+          {!alertsOn && (
+            <form action={setMyMedAlerts.bind(null, id, true)} className="card space-y-3 border-amber-300 bg-amber-50">
+              <p className="text-lg font-semibold">🔔 Quer que o celular avise na hora de cada remédio?</p>
+              <button className="btn-primary w-full py-4 text-xl">Sim, quero o aviso</button>
+            </form>
+          )}
+          <Section title="Hoje">
+            <TodayDoses patientId={id} meds={meds} logs={logs} day={day} readOnly />
+            {!active.some((m) => !m.as_needed) && <Empty>Nenhum remédio com horário hoje.</Empty>}
+          </Section>
+          {active.length > 0 && (
+            <Section title="Remédios que estou tomando">
+              <ul className="space-y-2">
+                {active.map((m) => (
+                  <li key={m.id} className="card space-y-1">
+                    <div className="text-lg font-semibold">💊 {m.name}</div>
+                    {(m.dosage || m.instructions) && <div className="text-stone-600">{[m.dosage, m.instructions].filter(Boolean).join(" · ")}</div>}
+                    <div className="font-medium text-brand-700">{m.as_needed ? "Só quando precisar" : scheduleLabel(m)}</div>
+                    {m.reason && <div className="text-stone-500">Para: {m.reason}</div>}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+          {alertsOn && (
+            <p className="text-center text-base text-stone-500">🔔 O celular avisa na hora de cada remédio.</p>
+          )}
+        </Main>
+      </>
+    );
+  }
 
   return (
     <>
@@ -44,7 +82,7 @@ export default async function RemediosPage({ params, searchParams }: { params: P
           <button className={alertsOn ? "btn-secondary px-3 py-2 text-sm" : "btn-primary px-3 py-2 text-sm"}>{alertsOn ? "Desativar" : "Ativar"}</button>
         </form>
 
-        <Section title="Hoje">
+        <Section title="Hoje · registrar é opcional">
           <TodayDoses patientId={id} meds={meds} logs={logs} day={day} />
           {!active.some((m) => !m.as_needed) && <Empty>Nenhuma dose com horário hoje.</Empty>}
         </Section>

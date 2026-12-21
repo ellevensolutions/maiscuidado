@@ -7,12 +7,13 @@ import { ageFrom, formatPlainDate } from "@/lib/dates";
 import { APPT_SELECT } from "@/lib/queries";
 import { TodayDoses } from "@/components/TodayDoses";
 import { loadMedsForDay } from "@/lib/meds-server";
+import { SimpleHome } from "@/components/SimpleHome";
 import type { Appointment, DocumentRow, Patient } from "@/lib/types";
 
 
 export default async function PatientHome({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { supabase, full } = await requireMember(id);
+  const { supabase, full, simple } = await requireMember(id);
 
   const [{ data: patient }, { data: upcoming }, { data: docs }, medsToday] = await Promise.all([
     supabase.from("patients").select("*").eq("id", id).single<Patient>(),
@@ -28,6 +29,19 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
     loadMedsForDay(supabase, id),
   ]);
   if (!patient) return null;
+  if (simple) {
+    const next = ((upcoming ?? []) as Appointment[]).find((a) => new Date(a.starts_at).getTime() > Date.now() - 3600_000) ?? null;
+    return (
+      <SimpleHome
+        patientId={id}
+        firstName={patient.full_name.split(" ")[0]}
+        next={next}
+        meds={medsToday.meds}
+        logs={medsToday.logs}
+        day={medsToday.day}
+      />
+    );
+  }
   const age = ageFrom(patient.birth_date);
 
   const facts: [string, string | null][] = [
@@ -85,8 +99,8 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
               </Link>
             }
           >
-            <TodayDoses patientId={id} meds={medsToday.meds} logs={medsToday.logs} day={medsToday.day} onlyPending limit={3} />
-            <p className="text-xs text-stone-500">Doses pendentes de hoje. As já registradas ficam na tela Remédios.</p>
+            <TodayDoses patientId={id} meds={medsToday.meds} logs={medsToday.logs} day={medsToday.day} readOnly hidePast limit={4} />
+            <p className="text-xs text-stone-500">Os alertas avisam no horário. Registrar que tomou é opcional, na tela Remédios.</p>
           </Section>
         )}
 
