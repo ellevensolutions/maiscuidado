@@ -19,7 +19,7 @@ export default async function DiarioPage({
 }) {
   const { id } = await params;
   const { erro, salvo, novo, sintoma, tudo } = await searchParams;
-  const { supabase, user, owner, full } = await requireMember(id);
+  const { supabase, user, owner, full, simple } = await requireMember(id);
 
   const since = new Date(Date.now() - (tudo ? 3650 : DAYS) * 864e5).toISOString();
   let q = supabase.from("journal_entries").select(JOURNAL_SELECT).eq("patient_id", id).gte("occurred_at", since).order("occurred_at", { ascending: false }).limit(300);
@@ -58,21 +58,21 @@ export default async function DiarioPage({
     if (g && g.key === k) g.items.push(e);
     else groups.push({ key: k, items: [e] });
   }
-  const openComposer = Boolean(novo) || (!entries.length && !sintoma);
+  const openComposer = Boolean(novo) || simple || (!entries.length && !sintoma);
 
   return (
     <>
-      <TopBar title="Diário" back={`/p/${id}`} />
+      <TopBar title={simple ? "Como estou" : "Diário"} back={simple ? undefined : `/p/${id}`} />
       <Main>
         <ErrorBox message={erro || (error?.message.includes("journal_entries") ? "Rode a migração 0007_diario.sql no Supabase." : undefined)} />
         {salvo && <div className="card border-brand-100 bg-brand-50 text-sm font-medium text-brand-700">✓ Relato salvo.</div>}
 
         <details open={openComposer} className="group">
-          <summary className="btn-primary w-full list-none py-4 text-lg group-open:hidden">🎙️ Novo relato</summary>
-          <JournalComposer patientId={id} action={createJournalEntry.bind(null, id)} medNames={medNames} />
+          <summary className="btn-primary w-full list-none py-4 text-lg group-open:hidden">🎙️ {simple ? "Contar como estou" : "Novo relato"}</summary>
+          <JournalComposer patientId={id} action={createJournalEntry.bind(null, id)} medNames={medNames} simple={simple} />
         </details>
 
-        {full && (
+        {full && !simple && (
           <Section title="Últimas 2 semanas">
             <div className="card space-y-3">
               <div className="grid grid-cols-7 gap-1 text-center" aria-label="Humor por dia">
@@ -110,7 +110,7 @@ export default async function DiarioPage({
         )}
 
         <Section
-          title={sintoma ? `Relatos com "${sintoma}"` : tudo ? "Todos os relatos" : `Relatos dos últimos ${DAYS} dias`}
+          title={simple ? "O que já contei" : sintoma ? `Relatos com "${sintoma}"` : tudo ? "Todos os relatos" : `Relatos dos últimos ${DAYS} dias`}
           action={
             sintoma ? (
               <Link href={`/p/${id}/diario`} className="text-sm font-medium text-brand-700">Ver todos</Link>

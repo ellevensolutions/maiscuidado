@@ -13,10 +13,13 @@ export function JournalComposer({
   patientId,
   action,
   medNames,
+  simple,
 }: {
   patientId: string;
   action: (fd: FormData) => void | Promise<void>;
   medNames: string[];
+  /** Modo simples: só falar/escrever e o humor; o resto fica em "Mais detalhes". */
+  simple?: boolean;
 }) {
   const rec = useRecorder();
   const [body, setBody] = useState("");
@@ -111,7 +114,7 @@ export function JournalComposer({
           className="input"
           placeholder="Ex.: Hoje acordei com tontura forte e precisei tomar o Meclin."
         />
-        {body.trim() && !busy && (
+        {body.trim() && !busy && !simple && (
           <button type="button" onClick={() => organize(body)} className="btn-secondary w-full py-2 text-sm">
             ✨ Preencher os campos a partir do texto
           </button>
@@ -137,6 +140,7 @@ export function JournalComposer({
         <input type="hidden" name="mood" value={mood ?? ""} />
       </fieldset>
 
+      <Details simple={simple}>
       <fieldset className="space-y-2">
         <legend className="text-sm font-semibold">Sintomas</legend>
         <div className="flex flex-wrap gap-2">
@@ -215,11 +219,24 @@ export function JournalComposer({
         )}
       </div>
 
+      </Details>
+
       <input type="hidden" name="source" value={source} />
       <button className="btn-primary w-full py-3 text-base" disabled={!!busy || rec.recording}>
         Salvar relato
       </button>
       <p className="text-center text-xs text-stone-500">A família recebe um aviso. Em caso de urgência, ligue 192.</p>
     </form>
+  );
+}
+
+/** No modo simples, os campos extras ficam recolhidos (e continuam sendo enviados). */
+function Details({ simple, children }: { simple?: boolean; children: React.ReactNode }) {
+  if (!simple) return <>{children}</>;
+  return (
+    <details className="rounded-xl border border-stone-200 bg-stone-50 p-3">
+      <summary className="cursor-pointer text-base font-medium text-stone-600">Mais detalhes (não precisa preencher)</summary>
+      <div className="mt-3 space-y-4">{children}</div>
+    </details>
   );
 }

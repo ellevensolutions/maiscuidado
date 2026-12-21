@@ -26,17 +26,20 @@ export const requireMember = cache(async (patientId: string) => {
   const { supabase, user } = await requireUser();
   const { data } = await supabase
     .from("patient_members")
-    .select("role")
+    .select("*") // inclui simple_mode quando a migração 0008 já foi rodada
     .eq("patient_id", patientId)
     .eq("user_id", user.id)
     .maybeSingle();
   if (!data) notFound();
   const role = data.role as MemberRole;
+  const pref = (data as { simple_mode?: boolean | null }).simple_mode;
   return {
     supabase,
     user,
     role,
     full: role !== "companion",
     owner: role === "owner",
+    /** Modo simples: letras maiores e só o essencial. Automático para o papel Paciente. */
+    simple: pref ?? role === "patient",
   };
 });

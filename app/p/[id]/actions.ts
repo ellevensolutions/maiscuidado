@@ -219,6 +219,16 @@ export async function updateMember(patientId: string, userId: string, fd: FormDa
   redirect(back);
 }
 
+export async function setSimpleMode(patientId: string, userId: string, on: boolean) {
+  const { supabase, owner } = await requireMember(patientId);
+  const back = `/p/${patientId}/familia`;
+  if (!owner) fail(back, "Somente o administrador pode mudar o modo simples.");
+  const { error } = await supabase.rpc("set_member_simple_mode", { p_patient: patientId, p_user: userId, p_simple: on });
+  if (error) fail(back, error.message.includes("set_member_simple_mode") ? "Rode a migração 0008_modo_simples.sql no Supabase." : error.message);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(back);
+}
+
 export async function removeMember(patientId: string, userId: string) {
   const { supabase, owner, user } = await requireMember(patientId);
   if (!owner && userId !== user.id) return;

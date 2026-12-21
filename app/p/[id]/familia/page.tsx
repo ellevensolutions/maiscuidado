@@ -5,7 +5,7 @@ import { MEMBER_SELECT } from "@/lib/queries";
 import { ROLE_HELP, ROLE_LABEL, personName } from "@/lib/labels";
 import { formatDate } from "@/lib/dates";
 import { appOrigin } from "@/lib/url";
-import { changeMemberRole, createInvitation, removeMember, revokeInvitation, updateMember } from "../actions";
+import { changeMemberRole, createInvitation, removeMember, revokeInvitation, setSimpleMode, updateMember } from "../actions";
 import type { Member, MemberRole } from "@/lib/types";
 
 type Invite = { id: string; email: string; full_name: string | null; role: MemberRole; relationship: string | null; token: string; expires_at: string; accepted_at: string | null };
@@ -23,7 +23,7 @@ export default async function FamiliaPage({
 
   const [{ data: patient }, { data: members }, { data: invites }] = await Promise.all([
     supabase.from("patients").select("full_name").eq("id", id).single(),
-    supabase.from("patient_members").select(MEMBER_SELECT).eq("patient_id", id).order("created_at"),
+    supabase.from("patient_members").select(`*, ${MEMBER_SELECT.replace(/^user_id, role, relationship, /, "")}`).eq("patient_id", id).order("created_at"),
     owner
       ? supabase.from("invitations").select("*").eq("patient_id", id).is("accepted_at", null).order("created_at", { ascending: false })
       : Promise.resolve({ data: [] as Invite[] }),
@@ -69,6 +69,19 @@ export default async function FamiliaPage({
                       </Field>
                       <button className="btn-primary w-full py-2 text-sm">Salvar dados</button>
                     </form>
+                    {(() => {
+                      const pref = (m as Member & { simple_mode?: boolean | null }).simple_mode;
+                      const on = pref ?? m.role === "patient";
+                      return (
+                        <form action={setSimpleMode.bind(null, id, m.user_id, !on)} className="mt-3 flex items-center gap-3 rounded-xl bg-stone-50 p-3">
+                          <span className="flex-1 text-sm">
+                            <span className="block font-semibold">{on ? "Modo simples ligado" : "Modo simples desligado"}</span>
+                            <span className="block text-stone-500">Letras maiores e só o essencial: consulta, remédios do dia, contar como está e tirar dúvidas.</span>
+                          </span>
+                          <button className="btn-secondary px-3 py-2 text-sm">{on ? "Desligar" : "Ligar"}</button>
+                        </form>
+                      );
+                    })()}
                   </details>
                 )}
                 {owner && m.user_id !== user.id && (
