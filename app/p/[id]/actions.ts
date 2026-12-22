@@ -6,6 +6,7 @@ import { fromLocalInput } from "@/lib/dates";
 import { notifyAppointmentChange } from "@/lib/notify";
 import { cleanIntensity, cleanList, cleanMood } from "@/lib/journal";
 import { notifyJournalEntry } from "@/lib/journal-server";
+import { ackEmergency, resolveEmergency, triggerEmergency, type Loc } from "@/lib/emergency";
 import type { AppointmentKind, AppointmentStatus, MemberRole } from "@/lib/types";
 
 const str = (fd: FormData, k: string) => {
@@ -415,6 +416,44 @@ export async function deleteJournalEntry(patientId: string, entryId: string) {
   const back = `/p/${patientId}/diario`;
   const { data, error } = await supabase.from("journal_entries").delete().eq("id", entryId).eq("patient_id", patientId).select("id");
   if (error || !data?.length) fail(back, "Só quem escreveu (ou o administrador) pode apagar este relato.");
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(back);
+}
+
+// ---------------------------------------------------------------------------
+// Emergência
+
+/** Chamado pelo botão (cliente). Devolve o id do alerta em vez de redirecionar. */
+export async function sendEmergency(patientId: string, loc: Loc) {
+  const { supabase, user } = await requireMember(patientId);
+  try {
+    const r = await triggerEmergency(supabase, patientId, user.id, loc);
+    return { ok: true as const, ...r };
+  } catch (e) {
+    return { ok: false as const, error: (e as Error).message };
+  }
+}
+
+export async function acknowledgeEmergency(patientId: string, alertId: string) {
+  const { supabase, user } = await requireMember(patientId);
+  const back = `/p/${patientId}/emergencia/${alertId}`;
+  try {
+    await ackEmergency(supabase, patientId, alertId, user.id);
+  } catch (e) {
+    fail(back, (e as Error).message);
+  }
+  revalidatePath(back);
+  redirect(back);
+}
+
+export async function closeEmergency(patientId: string, alertId: string) {
+  const { supabase, user } = await requireMember(patientId);
+  const back = `/p/${patientId}/emergencia/${alertId}`;
+  try {
+    await resolveEmergency(supabase, patientId, alertId, user.id);
+  } catch (e) {
+    fail(back, (e as Error).message);
+  }
   revalidatePath(`/p/${patientId}`, "layout");
   redirect(back);
 }

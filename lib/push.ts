@@ -13,7 +13,7 @@ function configure() {
   return true;
 }
 
-export type PushPayload = { title: string; body: string; url?: string; tag?: string };
+export type PushPayload = { title: string; body: string; url?: string; tag?: string; /** Emergência: fica na tela até a pessoa tocar e vibra mais. */ urgent?: boolean };
 
 /** Envia push para todos os dispositivos dos usuários informados. Remove inscrições expiradas. */
 export async function sendPushToUsers(userIds: string[], payload: PushPayload) {

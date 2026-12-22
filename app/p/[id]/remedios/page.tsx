@@ -22,7 +22,7 @@ export default async function RemediosPage({ params, searchParams }: { params: P
   if (simple) {
     return (
       <>
-        <TopBar title="Meus remédios" />
+        <TopBar title="Meus remédios" back={`/p/${id}`} />
         <Main>
           <ErrorBox message={erro} />
           {!alertsOn && (

@@ -62,7 +62,7 @@ export default async function DiarioPage({
 
   return (
     <>
-      <TopBar title={simple ? "Como estou" : "Diário"} back={simple ? undefined : `/p/${id}`} />
+      <TopBar title={simple ? "Como estou" : "Diário"} back={`/p/${id}`} />
       <Main>
         <ErrorBox message={erro || (error?.message.includes("journal_entries") ? "Rode a migração 0007_diario.sql no Supabase." : undefined)} />
         {salvo && <div className="card border-brand-100 bg-brand-50 text-sm font-medium text-brand-700">✓ Relato salvo.</div>}

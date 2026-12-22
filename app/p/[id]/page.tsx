@@ -1,167 +1,107 @@
 import Link from "next/link";
 import { requireMember } from "@/lib/access";
-import { Empty, Main, Section, TopBar } from "@/components/ui";
-import { AppointmentCard } from "@/components/AppointmentCard";
-import { DocumentItem } from "@/components/DocumentItem";
-import { ageFrom, formatPlainDate } from "@/lib/dates";
-import { APPT_SELECT } from "@/lib/queries";
-import { TodayDoses } from "@/components/TodayDoses";
+import { TopBar } from "@/components/ui";
+import { ageFrom, formatTime } from "@/lib/dates";
+import { dosesForDay } from "@/lib/meds";
 import { loadMedsForDay } from "@/lib/meds-server";
-import { SimpleHome } from "@/components/SimpleHome";
-import type { Appointment, DocumentRow, Patient } from "@/lib/types";
+import type { Patient } from "@/lib/types";
 
-
+/**
+ * Início: só botões grandes, em duas colunas, e o botão de emergência.
+ * Cada botão mostra uma linha curta do que importa agora (próxima consulta, próximo remédio).
+ */
 export default async function PatientHome({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { supabase, full, simple } = await requireMember(id);
+  const { supabase, full, simple, owner } = await requireMember(id);
 
-  const [{ data: patient }, { data: upcoming }, { data: docs }, medsToday] = await Promise.all([
-    supabase.from("patients").select("*").eq("id", id).single<Patient>(),
+  const [{ data: patient }, { data: next }, { count: docCount }, meds, { data: openAlert }] = await Promise.all([
+    supabase.from("patients").select("id, full_name, birth_date").eq("id", id).single<Pick<Patient, "id" | "full_name" | "birth_date">>(),
     supabase
       .from("appointments")
-      .select(APPT_SELECT)
+      .select("starts_at, title")
       .eq("patient_id", id)
       .eq("status", "agendado")
-      .gte("starts_at", new Date(Date.now() - 3 * 3600_000).toISOString())
+      .gte("starts_at", new Date(Date.now() - 3600_000).toISOString())
       .order("starts_at")
-      .limit(5),
-    supabase.from("documents").select("*").eq("patient_id", id).order("created_at", { ascending: false }).limit(4),
+      .limit(1)
+      .maybeSingle(),
+    supabase.from("documents").select("id", { count: "exact", head: true }).eq("patient_id", id),
     loadMedsForDay(supabase, id),
+    supabase
+      .from("emergency_alerts")
+      .select("id")
+      .eq("patient_id", id)
+      .is("resolved_at", null)
+      .gte("created_at", new Date(Date.now() - 6 * 3600_000).toISOString())
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ]);
   if (!patient) return null;
-  if (simple) {
-    const next = ((upcoming ?? []) as Appointment[]).find((a) => new Date(a.starts_at).getTime() > Date.now() - 3600_000) ?? null;
-    return (
-      <SimpleHome
-        patientId={id}
-        firstName={patient.full_name.split(" ")[0]}
-        next={next}
-        meds={medsToday.meds}
-        logs={medsToday.logs}
-        day={medsToday.day}
-      />
-    );
-  }
-  const age = ageFrom(patient.birth_date);
 
-  const facts: [string, string | null][] = [
-    ["Alergias", patient.allergies],
-    ["Condições / diagnósticos", patient.chronic_conditions],
-    ["Medicamentos em uso", patient.medications],
-    ["Tipo sanguíneo", patient.blood_type],
-    ["Plano de saúde", [patient.health_plan, patient.health_plan_number].filter(Boolean).join(" · ") || null],
-    ["Observações importantes", patient.emergency_notes],
+  const first = patient.full_name.split(" ")[0];
+  const age = ageFrom(patient.birth_date);
+  const hour = Number(new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "numeric", hourCycle: "h23" }).format(new Date()));
+  const hello = hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
+
+  const nextDose = dosesForDay(meds.meds.filter((m) => m.active), meds.day).find((d) => new Date(d.scheduledISO).getTime() > Date.now() - 15 * 60_000);
+  const apptHint = next
+    ? `${new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", weekday: "short", day: "2-digit", month: "2-digit" }).format(new Date(next.starts_at))} · ${formatTime(next.starts_at)}`
+    : "Nada marcado";
+  const doseHint = nextDose ? `Próximo: ${nextDose.time} · ${nextDose.med.name}` : "Sem mais horários hoje";
+
+  const tiles: { href: string; icon: string; label: string; hint?: string; show: boolean }[] = [
+    { href: `/p/${id}/agenda`, icon: "📅", label: "Agenda", hint: apptHint, show: true },
+    { href: `/p/${id}/remedios`, icon: "💊", label: "Remédios", hint: doseHint, show: true },
+    { href: `/p/${id}/documentos`, icon: "📄", label: "Documentos", hint: docCount ? `${docCount} guardado${docCount > 1 ? "s" : ""}` : "Receitas e exames", show: true },
+    { href: `/p/${id}/assistente`, icon: "💬", label: simple ? "Conversar" : "Assistente", hint: "Pergunte falando", show: true },
+    { href: `/p/${id}/diario${simple ? "?novo=1" : ""}`, icon: "📓", label: simple ? "Como estou" : "Diário", hint: simple ? "Contar como foi o dia" : "Relatos e evolução", show: true },
+    { href: `/p/${id}/familia`, icon: "👥", label: "Família", hint: owner ? "Convidar e editar" : "Quem acompanha", show: full && !simple },
+    { href: `/p/${id}/ficha`, icon: "🩺", label: "Ficha", hint: age != null ? `${age} anos` : "Dados de saúde", show: full && !simple },
   ];
+
+  const shown = tiles.filter((t) => t.show);
 
   return (
     <>
-      <TopBar
-        title={patient.full_name}
-        back="/"
-        right={
-          <Link href={`/p/${id}/familia`} className="btn-secondary px-3 py-2 text-sm">
-            👥 Família
+      <TopBar title={simple ? `${hello}, ${first}!` : patient.full_name} back={simple ? undefined : "/"} />
+      <main className="mx-auto max-w-3xl space-y-4 px-4 pb-10 pt-4">
+        {openAlert && (
+          <Link href={`/p/${id}/emergencia/${openAlert.id}`} className="card flex items-center gap-3 border-red-300 bg-red-50 font-semibold text-red-800">
+            <span className="text-2xl">🆘</span>
+            <span className="flex-1">Há uma emergência em aberto. Toque para ver.</span>
           </Link>
-        }
-      />
-      <Main>
-        <div className="card space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-lg font-bold">{patient.full_name}</div>
-              <div className="text-sm text-stone-500">
-                {age !== null ? `${age} anos` : "Idade não informada"}
-                {patient.birth_date ? ` · nasc. ${formatPlainDate(patient.birth_date)}` : ""}
-              </div>
-            </div>
-            {full && (
-              <Link href={`/p/${id}/ficha`} className="btn-secondary px-3 py-2 text-sm">
-                Editar ficha
-              </Link>
-            )}
-          </div>
-          <dl className="grid gap-2 sm:grid-cols-2">
-            {facts.map(([k, v]) => (
-              <div key={k} className="rounded-xl bg-stone-50 p-3">
-                <dt className="text-xs font-medium uppercase text-stone-500">{k}</dt>
-                <dd className="whitespace-pre-line text-sm">{v || <span className="text-stone-400">—</span>}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-
-        {medsToday.meds.some((m) => m.active && !m.as_needed) && (
-          <Section
-            title="Remédios de hoje"
-            action={
-              <Link href={`/p/${id}/remedios`} className="text-sm font-semibold text-brand-700">
-                Ver todos
-              </Link>
-            }
-          >
-            <TodayDoses patientId={id} meds={medsToday.meds} logs={medsToday.logs} day={medsToday.day} readOnly hidePast limit={4} />
-            <p className="text-xs text-stone-500">Os alertas avisam no horário. Registrar que tomou é opcional, na tela Remédios.</p>
-          </Section>
         )}
 
-        <Link href={`/p/${id}/diario?novo=1`} className="card flex items-center gap-3 hover:border-brand-500">
-          <span className="text-2xl">📓</span>
-          <span className="flex-1">
-            <span className="block font-semibold">Como está hoje?</span>
-            <span className="block text-sm text-stone-600">Conte no Diário, falando ou escrevendo: sintomas, humor, remédios que precisou tomar.</span>
+        <Link
+          href={`/p/${id}/emergencia`}
+          className="flex w-full items-center justify-center gap-3 rounded-3xl bg-red-600 px-4 py-5 text-white shadow-lg active:scale-[.99]"
+        >
+          <span className="text-4xl">🆘</span>
+          <span className="text-left">
+            <span className="block text-2xl font-bold">Emergência</span>
+            <span className="block text-sm text-red-100">Avisa todos da família na hora</span>
           </span>
-          <span className="text-stone-400">›</span>
         </Link>
 
-        <Link href={`/p/${id}/assistente`} className="card flex items-center gap-3 border-brand-100 bg-brand-50 hover:border-brand-500">
-          <span className="text-2xl">✨</span>
-          <span className="flex-1">
-            <span className="block font-semibold text-brand-700">Pergunte ao assistente</span>
-            <span className="block text-sm text-stone-600">“Qual a próxima consulta?” “O que o médico orientou?” — por texto ou voz.</span>
-          </span>
-          <span className="text-stone-400">›</span>
-        </Link>
-
-        <Section
-          title={full ? "Próximos compromissos" : "Consultas que você acompanha"}
-          action={
-            full && (
-              <Link href={`/p/${id}/agenda/nova`} className="text-sm font-semibold text-brand-700">
-                + Agendar
+        <div className="grid grid-cols-2 gap-3">
+          {shown.map((t, i) => {
+            const wide = shown.length % 2 === 1 && i === shown.length - 1; // sobra um: ocupa a linha toda
+            return (
+              <Link
+                key={t.href}
+                href={t.href}
+                className={`flex min-h-36 flex-col items-center justify-center gap-1 rounded-3xl border border-stone-200 bg-white p-4 text-center shadow-sm active:scale-[.98] active:bg-brand-50 ${wide ? "col-span-2 min-h-28" : ""}`}
+              >
+                <span className="text-5xl leading-none">{t.icon}</span>
+                <span className="mt-1 text-xl font-bold">{t.label}</span>
+                {t.hint && <span className="text-sm leading-tight text-stone-500">{t.hint}</span>}
               </Link>
-            )
-          }
-        >
-          {upcoming?.length ? (
-            <div className="space-y-3">
-              {(upcoming as Appointment[]).map((a) => (
-                <AppointmentCard key={a.id} a={a} />
-              ))}
-            </div>
-          ) : (
-            <Empty>Nenhum compromisso agendado.</Empty>
-          )}
-        </Section>
+            );
+          })}
+        </div>
 
-        <Section
-          title="Documentos recentes"
-          action={
-            <Link href={`/p/${id}/documentos`} className="text-sm font-semibold text-brand-700">
-              Ver todos
-            </Link>
-          }
-        >
-          {docs?.length ? (
-            <div className="space-y-2">
-              {(docs as DocumentRow[]).map((d) => (
-                <DocumentItem key={d.id} d={d} />
-              ))}
-            </div>
-          ) : (
-            <Empty>Nenhum documento ainda.</Empty>
-          )}
-        </Section>
-      </Main>
+      </main>
     </>
   );
 }
