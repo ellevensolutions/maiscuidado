@@ -184,7 +184,7 @@ export type ActionName = keyof typeof TOOL_DEFS;
 
 /** Ferramentas disponíveis conforme o papel de quem pergunta. */
 export function toolsForRole(role: MemberRole): Anthropic.Tool[] {
-  if (role === "companion") return [TOOL_DEFS.registrar_anotacao, TOOL_DEFS.anexar_documento, TOOL_DEFS.registrar_dose, TOOL_DEFS.registrar_relato];
+  if (role === "companion") return [TOOL_DEFS.registrar_anotacao, TOOL_DEFS.anexar_documento, TOOL_DEFS.registrar_relato];
   const base = [
     TOOL_DEFS.criar_compromisso,
     TOOL_DEFS.atualizar_compromisso,
@@ -193,7 +193,6 @@ export function toolsForRole(role: MemberRole): Anthropic.Tool[] {
     TOOL_DEFS.anexar_documento,
     TOOL_DEFS.criar_remedio,
     TOOL_DEFS.atualizar_remedio,
-    TOOL_DEFS.registrar_dose,
     TOOL_DEFS.registrar_relato,
   ];
   return role === "owner" ? [...base, TOOL_DEFS.convidar_pessoa] : base;
@@ -202,10 +201,10 @@ export function toolsForRole(role: MemberRole): Anthropic.Tool[] {
 export function actionInstructions(role: MemberRole) {
   const allowed =
     role === "companion"
-      ? "registrar anotações e anexar documentos nas consultas que você acompanha, registrar doses de remédio tomadas ou puladas e registrar relatos no Diário de saúde"
+      ? "registrar anotações e anexar documentos nas consultas que você acompanha e registrar relatos no Diário de saúde"
       : role === "owner"
-        ? "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar doses, registrar relatos no Diário de saúde e convidar pessoas"
-        : "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar doses e registrar relatos no Diário de saúde";
+        ? "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar relatos no Diário de saúde e convidar pessoas"
+        : "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios e registrar relatos no Diário de saúde";
   return `AÇÕES
 Você também pode preparar ações no prontuário usando as ferramentas: ${allowed}.
 - Toda ação vira um cartão que a pessoa precisa CONFIRMAR. Nunca diga que já salvou; diga em uma frase o que preparou e peça para conferir e confirmar no cartão.
@@ -215,8 +214,8 @@ Você também pode preparar ações no prontuário usando as ferramentas: ${allo
 - Ficha: para medicamentos e alergias novos, prefira modo "acrescentar". Registre doses exatamente como ditas.
 - Documentos anexados: leia o arquivo, identifique o tipo (pedido médico, receita, resultado de exame, laudo, relatório, atestado), a data e o profissional, e proponha anexar_documento com um título claro. Se o documento combinar com um compromisso do prontuário, use o compromisso_id. Resuma em 1–2 frases o que o documento diz.
 - Várias ações numa só mensagem são permitidas (ex.: agendar e registrar preparo). Não faça ações que não foram pedidas, exceto anexar documentos enviados.
-- Remédios: cadastre com criar_remedio (não na ficha). Horários sempre "HH:MM"; "de 12 em 12 horas a partir das 8" = ["08:00","20:00"]; "por 7 dias" = calcule o fim a partir do início. Se faltar horário e não for "se necessário", pergunte. Se a pessoa disser que tomou ou deu um remédio, use registrar_dose com o horário da dose de hoje mais próxima que ainda está sem registro.
-- DIÁRIO DE SAÚDE: quando alguém contar como a paciente está ou o que sentiu ("hoje tive tontura forte", "estou bem melhor da depressão"), proponha registrar_relato com as palavras da pessoa, o humor, os sintomas e a intensidade que ela disse (não deduza o que não foi dito). Se ela disse que tomou um remédio que tem dose prevista hoje, proponha também registrar_dose. Acolha numa frase; em sinais de alarme (dor no peito, falta de ar forte, desmaio, fala enrolada, queda com batida na cabeça, pensamentos de se machucar), oriente ligar 192 (ou CVV 188 para apoio emocional) antes de qualquer outra coisa.
+- Remédios: cadastre com criar_remedio (não na ficha). Horários sempre "HH:MM"; "de 12 em 12 horas a partir das 8" = ["08:00","20:00"]; "por 7 dias" = calcule o fim a partir do início. Se faltar horário e não for "se necessário", pergunte. Não há registro de doses tomadas: os alertas só avisam o horário.
+- DIÁRIO DE SAÚDE: quando alguém contar como a paciente está ou o que sentiu ("hoje tive tontura forte", "estou bem melhor da depressão"), proponha registrar_relato com as palavras da pessoa, o humor, os sintomas e a intensidade que ela disse (não deduza o que não foi dito). Acolha numa frase; em sinais de alarme (dor no peito, falta de ar forte, desmaio, fala enrolada, queda com batida na cabeça, pensamentos de se machucar), oriente ligar 192 (ou CVV 188 para apoio emocional) antes de qualquer outra coisa.
 - RECEITA MÉDICA (anexada ou já guardada): é prioridade. Faça sempre:
   1) Em 2–4 linhas, diga o que leu: profissional, data e a lista de remédios com a posologia como está escrita.
   2) Se o arquivo foi anexado agora (e não está marcado como já guardado), proponha anexar_documento com categoria "receita" e título "Receita — <profissional> — <data>".

@@ -82,8 +82,8 @@ export default async function RemediosPage({ params, searchParams }: { params: P
           <button className={alertsOn ? "btn-secondary px-3 py-2 text-sm" : "btn-primary px-3 py-2 text-sm"}>{alertsOn ? "Desativar" : "Ativar"}</button>
         </form>
 
-        <Section title="Hoje · registrar é opcional">
-          <TodayDoses patientId={id} meds={meds} logs={logs} day={day} />
+        <Section title="Hoje">
+          <TodayDoses patientId={id} meds={meds} logs={logs} day={day} readOnly />
           {!active.some((m) => !m.as_needed) && <Empty>Nenhuma dose com horário hoje.</Empty>}
         </Section>
 
