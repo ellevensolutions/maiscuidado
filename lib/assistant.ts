@@ -1,5 +1,6 @@
 import "server-only";
 import { journalLine, type JournalEntry } from "./journal";
+import { kindInfo, type CareContact } from "./contacts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CATEGORY_LABEL, KIND_LABEL, ROLE_LABEL, STATUS_LABEL, personName } from "./labels";
 import { ageFrom, APP_TZ, formatDateTime, formatPlainDate, formatDate } from "./dates";
@@ -18,7 +19,7 @@ export async function buildRecordContext(supabase: SupabaseClient, patientId: st
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: APP_TZ }).format(new Date());
   const dayStart = new Date(`${today}T00:00:00-03:00`).toISOString();
   const dayEnd = new Date(new Date(dayStart).getTime() + 24 * 3600_000).toISOString();
-  const [patientQ, apptQ, entriesQ, docsQ, recQ, membersQ, medsQ, dosesQ, journalQ] = await Promise.all([
+  const [patientQ, apptQ, entriesQ, docsQ, recQ, membersQ, medsQ, dosesQ, journalQ, contactsQ] = await Promise.all([
     supabase.from("patients").select("*").eq("id", patientId).single<Patient>(),
     supabase
       .from("appointments")
@@ -64,6 +65,7 @@ export async function buildRecordContext(supabase: SupabaseClient, patientId: st
       .gte("occurred_at", new Date(Date.now() - 60 * 864e5).toISOString())
       .order("occurred_at", { ascending: false })
       .limit(120),
+    supabase.from("care_contacts").select("id, kind, name, specialty, phone, whatsapp, email, address, website, notes").eq("patient_id", patientId).order("name"),
   ]);
   const meds = (medsQ.data ?? []) as Medication[];
   const doseLogs = (dosesQ.data ?? []) as unknown as DoseLog[];
@@ -132,6 +134,11 @@ Medicamentos em uso (ficha): ${clean(p.medications) || "não registrado"}
 Tipo sanguíneo: ${p.blood_type || "não registrado"}
 Plano de saúde: ${[p.health_plan, p.health_plan_number].filter(Boolean).join(" · ") || "não registrado"}
 Observações importantes: ${clean(p.emergency_notes) || "—"}`,
+    `## Contatos de saúde (médicos, clínicas, laboratórios)\n${
+      ((contactsQ.data ?? []) as CareContact[])
+        .map((c) => `• ${kindInfo(c.kind).label}: ${c.name}${c.specialty ? ` — ${c.specialty}` : ""}${c.phone ? ` · tel ${c.phone}` : ""}${c.whatsapp ? ` · WhatsApp ${c.whatsapp}` : ""}${c.email ? ` · ${c.email}` : ""}${c.address ? ` · ${clean(c.address)}` : ""}${c.website ? ` · ${c.website}` : ""}${c.notes ? ` · obs: ${clean(c.notes)}` : ""} [id: ${c.id}]`)
+        .join("\n") || "Nenhum contato cadastrado."
+    }`,
     `## Pessoas com acesso\n${members.map((m) => `• ${personName(m.profiles)} — ${ROLE_LABEL[m.role]}${m.relationship ? ` (${m.relationship})` : ""} [id: ${m.user_id}]`).join("\n") || "—"}`,
     `## Remédios em uso (cadastro oficial de remédios e horários)\n${meds.filter((m) => m.active).map(medLine).join("\n") || "Nenhum cadastrado."}`,
     `## Doses de hoje\n${todayDoses.join("\n") || "Nenhuma dose com horário hoje."}`,

@@ -1,5 +1,6 @@
 import "server-only";
 import { cleanIntensity, cleanList, cleanMood, moodOf } from "./journal";
+import { isKind, kindInfo } from "./contacts";
 import { notifyJournalEntry } from "./journal-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -147,6 +148,27 @@ const TOOL_DEFS: Record<string, Anthropic.Tool> = {
       required: ["remedio_id", "horario", "status"],
     },
   },
+  salvar_contato: {
+    name: "salvar_contato",
+    description:
+      "Propõe cadastrar (ou, com contato_id, atualizar) um contato de saúde: médico, clínica, laboratório, hospital, terapeuta ou farmácia, com telefone, WhatsApp, endereço etc. Use quando a pessoa passar esses dados, inclusive de um cartão ou receita anexados.",
+    input_schema: {
+      type: "object",
+      properties: {
+        contato_id: { type: "string", description: "Só para atualizar um contato que já existe (id da lista de contatos)." },
+        tipo: { type: "string", enum: ["medico", "clinica", "laboratorio", "hospital", "terapeuta", "farmacia", "outro"] },
+        nome: { type: "string" },
+        especialidade: { type: "string" },
+        telefone: { type: "string" },
+        whatsapp: { type: "string" },
+        email: { type: "string" },
+        endereco: { type: "string" },
+        site: { type: "string" },
+        observacoes: { type: "string", description: "Convênio, CRM, secretária, horário de atendimento." },
+      },
+      required: ["nome"],
+    },
+  },
   registrar_relato: {
     name: "registrar_relato",
     description:
@@ -194,6 +216,7 @@ export function toolsForRole(role: MemberRole): Anthropic.Tool[] {
     TOOL_DEFS.criar_remedio,
     TOOL_DEFS.atualizar_remedio,
     TOOL_DEFS.registrar_relato,
+    TOOL_DEFS.salvar_contato,
   ];
   return role === "owner" ? [...base, TOOL_DEFS.convidar_pessoa] : base;
 }
@@ -203,8 +226,8 @@ export function actionInstructions(role: MemberRole) {
     role === "companion"
       ? "registrar anotações e anexar documentos nas consultas que você acompanha e registrar relatos no Diário de saúde"
       : role === "owner"
-        ? "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar relatos no Diário de saúde e convidar pessoas"
-        : "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios e registrar relatos no Diário de saúde";
+        ? "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar relatos no Diário de saúde, cadastrar contatos de médicos e clínicas e convidar pessoas"
+        : "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar relatos no Diário de saúde e cadastrar contatos de médicos e clínicas";
   return `AÇÕES
 Você também pode preparar ações no prontuário usando as ferramentas: ${allowed}.
 - Toda ação vira um cartão que a pessoa precisa CONFIRMAR. Nunca diga que já salvou; diga em uma frase o que preparou e peça para conferir e confirmar no cartão.
@@ -368,6 +391,21 @@ export function buildPreview(name: string, input: Record<string, unknown>, lk: L
       return {
         title: `${s("status") === "pulado" ? "Registrar que pulou" : "Registrar que tomou"}: ${m?.name ?? "remédio não encontrado"}`,
         lines: [`🕒 Dose de ${localLabel(s("horario"))}`, m?.dosage ?? ""].filter(Boolean),
+      };
+    }
+    case "salvar_contato": {
+      const kind = isKind(input.tipo) ? input.tipo : "medico";
+      return {
+        title: `${str(input.contato_id) ? "Atualizar" : "Cadastrar"} contato: ${kindInfo(kind).emoji} ${s("nome")}`,
+        lines: [
+          s("especialidade"),
+          s("telefone") && `📞 ${s("telefone")}`,
+          s("whatsapp") && `💬 ${s("whatsapp")}`,
+          s("email") && `✉️ ${s("email")}`,
+          s("endereco") && `📍 ${s("endereco")}`,
+          s("site") && `🌐 ${s("site")}`,
+          s("observacoes"),
+        ].filter(Boolean) as string[],
       };
     }
     case "registrar_relato": {
@@ -599,6 +637,33 @@ export async function executeAction(
         );
         if (error) return { ok: false, error: "Não foi possível registrar a dose." };
         return { ok: true, message: status === "tomado" ? "Dose registrada como tomada." : "Dose registrada como pulada.", url: `/p/${patientId}/remedios` };
+      }
+
+      case "salvar_contato": {
+        const name = str(input.nome);
+        if (!name) return { ok: false, error: "Falta o nome do contato." };
+        const fields = {
+          kind: isKind(input.tipo) ? input.tipo : "medico",
+          name: name.slice(0, 160),
+          specialty: str(input.especialidade),
+          phone: str(input.telefone),
+          whatsapp: str(input.whatsapp),
+          email: str(input.email)?.toLowerCase() ?? null,
+          address: str(input.endereco),
+          website: str(input.site),
+          notes: str(input.observacoes),
+        };
+        const id = str(input.contato_id);
+        // Na atualização, campo vazio não apaga o que já existe
+        const patch = Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null));
+        const { data, error } = id
+          ? await supabase.from("care_contacts").update(patch).eq("id", id).eq("patient_id", patientId).select("id").single()
+          : await supabase.from("care_contacts").insert({ ...fields, patient_id: patientId }).select("id").single();
+        if (error || !data) {
+          console.error("[contacts]", error?.code, error?.message);
+          return { ok: false, error: error?.message?.includes("care_contacts") ? "Rode a migração 0010_contatos.sql no Supabase." : "Não foi possível salvar o contato." };
+        }
+        return { ok: true, message: `Contato ${id ? "atualizado" : "salvo"}.`, url: `/p/${patientId}/contatos#c-${data.id}` };
       }
 
       case "registrar_relato": {
