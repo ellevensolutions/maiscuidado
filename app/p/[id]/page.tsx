@@ -56,6 +56,7 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
     { href: `/p/${id}/documentos`, icon: "📄", label: "Documentos", hint: docCount ? `${docCount} guardado${docCount > 1 ? "s" : ""}` : "Receitas e exames", show: true },
     { href: `/p/${id}/assistente`, icon: "💬", label: simple ? "Conversar" : "Assistente", hint: "Pergunte falando", show: true },
     { href: `/p/${id}/diario${simple ? "?novo=1" : ""}`, icon: "📓", label: simple ? "Como estou" : "Diário", hint: simple ? "Contar como foi o dia" : "Relatos e evolução", show: true },
+    { href: `/p/${id}/contatos`, icon: "📇", label: "Contatos", hint: "Médicos e clínicas", show: true },
     { href: `/p/${id}/familia`, icon: "👥", label: "Família", hint: owner ? "Convidar e editar" : "Quem acompanha", show: full && !simple },
     { href: `/p/${id}/ficha`, icon: "🩺", label: "Ficha", hint: age != null ? `${age} anos` : "Dados de saúde", show: full && !simple },
   ];

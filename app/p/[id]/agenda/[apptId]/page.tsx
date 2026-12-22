@@ -11,6 +11,8 @@ import { addEntry, applyRecording, deleteAppointment, deleteDocument, deleteEntr
 import { RecordingPanel, type RecordingView } from "@/components/RecordingPanel";
 import { ConfirmDelete } from "@/components/ConfirmDelete";
 import type { Appointment, DocumentRow, Entry } from "@/lib/types";
+import { ContactActions } from "@/components/ContactActions";
+import { findContact, type CareContact } from "@/lib/contacts";
 
 export default async function AppointmentPage({
   params,
@@ -23,7 +25,7 @@ export default async function AppointmentPage({
   const { erro } = await searchParams;
   const { supabase, user, full, owner } = await requireMember(id);
 
-  const [{ data: a }, { data: entries }, { data: docs }, { data: recs }] = await Promise.all([
+  const [{ data: a }, { data: entries }, { data: docs }, { data: recs }, { data: contacts }] = await Promise.all([
     supabase.from("appointments").select(APPT_SELECT).eq("id", apptId).eq("patient_id", id).single<Appointment>(),
     supabase
       .from("appointment_entries")
@@ -36,8 +38,12 @@ export default async function AppointmentPage({
       .select("id, status, error, duration_ms, transcript, suggested_summary, suggested_next_steps, suggested_points, applied_at, created_at, created_by, author:profiles!recordings_created_by_fkey(full_name, email)")
       .eq("appointment_id", apptId)
       .order("created_at"),
+    supabase.from("care_contacts").select("*").eq("patient_id", id),
   ]);
   if (!a) notFound();
+  const contactList = (contacts ?? []) as CareContact[];
+  const doctor = findContact(contactList, a.professional, a.title);
+  const place = findContact(contactList.filter((c) => c.id !== doctor?.id), a.location);
 
   const companion = a.companion ? personName(a.companion) : a.companion_name;
 
@@ -101,6 +107,12 @@ export default async function AppointmentPage({
               </a>
             </p>
           )}
+          {[doctor, place].filter(Boolean).map((c) => (
+            <div key={c!.id} className="space-y-2 rounded-xl bg-stone-50 p-3">
+              <div className="text-sm font-semibold">📇 {c!.name}{c!.specialty ? ` · ${c!.specialty}` : ""}</div>
+              <ContactActions c={c!} compact />
+            </div>
+          ))}
           <p>👤 {companion ? <>Acompanhante: <strong>{companion}</strong></> : <span className="text-stone-500">Acompanhante a definir</span>}</p>
           {a.preparation && <p className="whitespace-pre-line rounded-xl bg-amber-50 p-3 text-sm text-amber-900">⚠️ {a.preparation}</p>}
 

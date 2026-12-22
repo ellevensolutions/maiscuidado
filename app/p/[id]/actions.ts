@@ -6,6 +6,7 @@ import { fromLocalInput } from "@/lib/dates";
 import { notifyAppointmentChange } from "@/lib/notify";
 import { cleanIntensity, cleanList, cleanMood } from "@/lib/journal";
 import { notifyJournalEntry } from "@/lib/journal-server";
+import { isKind } from "@/lib/contacts";
 import { ackEmergency, resolveEmergency, triggerEmergency, type Loc } from "@/lib/emergency";
 import type { AppointmentKind, AppointmentStatus, MemberRole } from "@/lib/types";
 
@@ -456,4 +457,42 @@ export async function closeEmergency(patientId: string, alertId: string) {
   }
   revalidatePath(`/p/${patientId}`, "layout");
   redirect(back);
+}
+
+// ---------------------------------------------------------------------------
+// Contatos de saúde
+
+export async function saveContact(patientId: string, contactId: string | null, fd: FormData) {
+  const { supabase, full } = await requireMember(patientId);
+  const back = contactId ? `/p/${patientId}/contatos/${contactId}` : `/p/${patientId}/contatos/novo`;
+  if (!full) fail(back, "Sem permissão para cadastrar contatos.");
+  const name = str(fd, "name");
+  if (!name) fail(back, "Informe o nome.");
+  const kind = str(fd, "kind");
+  const row = {
+    kind: isKind(kind) ? kind : "outro",
+    name: name.slice(0, 160),
+    specialty: str(fd, "specialty"),
+    phone: str(fd, "phone"),
+    whatsapp: str(fd, "whatsapp"),
+    email: str(fd, "email")?.toLowerCase() ?? null,
+    address: str(fd, "address"),
+    website: str(fd, "website"),
+    notes: str(fd, "notes"),
+  };
+  const q = contactId
+    ? supabase.from("care_contacts").update(row).eq("id", contactId).eq("patient_id", patientId).select("id").single()
+    : supabase.from("care_contacts").insert({ ...row, patient_id: patientId }).select("id").single();
+  const { data, error } = await q;
+  if (error || !data) fail(back, error?.message.includes("care_contacts") ? "Rode a migração 0010_contatos.sql no Supabase." : (error?.message ?? "Não foi possível salvar."));
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`/p/${patientId}/contatos#c-${data.id}`);
+}
+
+export async function deleteContact(patientId: string, contactId: string) {
+  const { supabase, full } = await requireMember(patientId);
+  if (!full) fail(`/p/${patientId}/contatos`, "Sem permissão.");
+  await supabase.from("care_contacts").delete().eq("id", contactId).eq("patient_id", patientId);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`/p/${patientId}/contatos`);
 }
