@@ -36,6 +36,7 @@ export function useRecorder() {
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const wakeLock = useRef<{ release: () => Promise<void> } | null>(null);
+  const dropped = useRef(new WeakSet<MediaRecorder>()); // gravações canceladas: não viram áudio
 
   const cleanup = useCallback(() => {
     if (timer.current) clearInterval(timer.current);
@@ -60,11 +61,14 @@ export function useRecorder() {
       streamRef.current = stream;
       const mimeType = pickMime();
       const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 32000 });
-      chunks.current = [];
-      rec.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
+      const mine: Blob[] = [];
+      chunks.current = mine;
+      rec.ondataavailable = (e) => e.data.size && mine.push(e.data);
       rec.onstop = () => {
-        setBlob(new Blob(chunks.current, { type: rec.mimeType || mimeType || "audio/mp4" }));
-        cleanup();
+        stream.getTracks().forEach((t) => t.stop());
+        if (dropped.current.has(rec)) return; // cancelada ou recomeçada
+        setBlob(new Blob(mine, { type: rec.mimeType || mimeType || "audio/mp4" }));
+        if (recRef.current === rec) cleanup();
       };
       rec.start(1000);
       recRef.current = rec;
@@ -90,11 +94,30 @@ export function useRecorder() {
     setRecording(false);
   }, []);
 
+  /** Para e joga fora o que foi gravado (nada é enviado). */
+  const cancel = useCallback(() => {
+    const rec = recRef.current;
+    if (rec) {
+      dropped.current.add(rec);
+      if (rec.state !== "inactive") rec.stop();
+    }
+    recRef.current = null;
+    cleanup();
+    setRecording(false);
+    setSeconds(0);
+  }, [cleanup]);
+
+  /** Joga fora e começa a gravar de novo (chamar dentro do toque do botão). */
+  const restart = useCallback(async () => {
+    cancel();
+    return start();
+  }, [cancel, start]);
+
   const reset = useCallback(() => {
     setBlob(null);
     setSeconds(0);
     setError(null);
   }, []);
 
-  return { recording, seconds, blob, error, start, stop, reset, setError };
+  return { recording, seconds, blob, error, start, stop, cancel, restart, reset, setError };
 }

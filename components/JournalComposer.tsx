@@ -95,9 +95,15 @@ export function JournalComposer({
       <div className="space-y-2">
         <div className="font-semibold">Como você está? Conte com suas palavras.</div>
         {rec.recording ? (
-          <button type="button" onClick={rec.stop} className="btn-primary w-full gap-2 py-4 text-lg">
-            ⏹️ Parar e enviar · {formatClock(rec.seconds)}
-          </button>
+          <div className="space-y-2">
+            <button type="button" onClick={rec.stop} className="btn-primary w-full gap-2 py-4 text-lg">
+              ⏹️ Parar e usar · {formatClock(rec.seconds)}
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={rec.cancel} className="btn-secondary py-2">✕ Cancelar</button>
+              <button type="button" onClick={() => rec.restart()} className="btn-secondary py-2">↺ Recomeçar</button>
+            </div>
+          </div>
         ) : (
           <button type="button" onClick={() => rec.start()} disabled={!!busy} className="btn-primary w-full gap-2 py-4 text-lg">
             🎙️ {busy === "ouvindo" ? "Ouvindo o áudio…" : busy === "organizando" ? "Organizando…" : "Falar o relato"}

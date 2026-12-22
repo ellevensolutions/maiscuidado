@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { formatClock, useRecorder } from "@/lib/useRecorder";
+import { ASK_EVENT } from "@/components/VoiceBar";
 
 type Preview = { title: string; lines: string[] };
 type Proposal = {
@@ -159,10 +160,13 @@ export function AssistantChat({
   patientId,
   patientFirstName,
   initialDocs = [],
+  initialQuestion,
 }: {
   patientId: string;
   patientFirstName: string;
   initialDocs?: { id: string; title: string; mime_type: string | null }[];
+  /** Pergunta falada na barra de acesso rápido (já transcrita). */
+  initialQuestion?: string;
 }) {
   const supabase = createClient();
   const router = useRouter();
@@ -327,6 +331,29 @@ export function AssistantChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Pergunta feita pela barra de acesso rápido em outra tela (?q=) ou nesta mesma tela (evento)
+  const askedFromBar = useRef(false);
+  useEffect(() => {
+    if (askedFromBar.current || !initialQuestion?.trim()) return;
+    askedFromBar.current = true;
+    router.replace(`/p/${patientId}/assistente`, { scroll: false });
+    voiceAsked.current = true;
+    ask(initialQuestion);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const askRef = useRef(ask);
+  askRef.current = ask;
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      const text = (e as CustomEvent<string>).detail;
+      if (!text) return;
+      voiceAsked.current = true;
+      askRef.current(text);
+    };
+    window.addEventListener(ASK_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_EVENT, onAsk);
+  }, []);
+
   // Pergunta por voz: grava, transcreve e envia
   useEffect(() => {
     if (!rec.blob) return;
@@ -464,8 +491,14 @@ export function AssistantChat({
             <span className="flex flex-1 items-center gap-2 font-semibold tabular-nums text-red-600">
               <span className="inline-block h-3 w-3 animate-pulse rounded-full bg-red-600" /> Ouvindo… {formatClock(rec.seconds)}
             </span>
+            <button type="button" className="btn-secondary px-3 py-2" onClick={rec.cancel} aria-label="Cancelar">
+              ✕
+            </button>
+            <button type="button" className="btn-secondary px-3 py-2" onClick={() => rec.restart()} aria-label="Recomeçar">
+              ↺
+            </button>
             <button type="button" className="btn-primary px-4 py-2" onClick={rec.stop}>
-              Enviar
+              ⏹ Enviar
             </button>
           </div>
         ) : (
