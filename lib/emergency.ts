@@ -58,7 +58,7 @@ export async function triggerEmergency(supabase: SupabaseClient, patientId: stri
     url: `/p/${patientId}/emergencia/${alert.id}`,
     tag: `sos-${alert.id}`,
     urgent: true,
-  });
+  }, { patientId, kind: "emergencia" });
   return { id: alert.id as string, sent: r.sent, people: targets.length, repeated: false };
 }
 
@@ -72,7 +72,7 @@ export async function ackEmergency(supabase: SupabaseClient, patientId: string, 
     body: `${n.patientFirst}: ${n.who} viu o alerta e está cuidando disso.`,
     url: `/p/${patientId}/emergencia/${alertId}`,
     tag: `sos-ack-${alertId}-${userId}`,
-  });
+  }, { patientId, kind: "emergencia" });
 }
 
 export async function resolveEmergency(supabase: SupabaseClient, patientId: string, alertId: string, userId: string) {
@@ -89,5 +89,5 @@ export async function resolveEmergency(supabase: SupabaseClient, patientId: stri
     body: `${n.who} marcou a emergência como resolvida.`,
     url: `/p/${patientId}/emergencia/${alertId}`,
     tag: `sos-${alertId}`,
-  });
+  }, { patientId, kind: "emergencia" });
 }

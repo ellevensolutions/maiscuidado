@@ -67,7 +67,7 @@ export async function GET(request: Request) {
       body: `${who}: ${list}`,
       url: `/p/${g.patientId}/remedios`,
       tag: `med-${g.patientId}-${new Date(g.at).getTime()}-${g.kind}`,
-    });
+    }, { patientId: g.patientId, kind: "remedio" });
     sent += r.sent;
   }
   return NextResponse.json({ due: items.length, sent });

@@ -36,3 +36,7 @@ select cron.schedule(
 --   select cron.unschedule('maiscuidados-lembretes');
 --   select cron.unschedule('maiscuidados-remedios');
 -- Se o job de lembretes já existir, rode só o bloco 2.
+
+-- 3) Pendências — lembrete diário às 09:00 de Brasília (12:00 UTC).
+--    Já é criado pela migração 0011 (usa o segredo do Vault). Para conferir:
+--      select jobname, schedule from cron.job where jobname = 'maiscuidados-pendencias';

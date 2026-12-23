@@ -15,9 +15,31 @@ function configure() {
 
 export type PushPayload = { title: string; body: string; url?: string; tag?: string; /** Emergência: fica na tela até a pessoa tocar e vibra mais. */ urgent?: boolean };
 
-/** Envia push para todos os dispositivos dos usuários informados. Remove inscrições expiradas. */
-export async function sendPushToUsers(userIds: string[], payload: PushPayload) {
+/** De onde veio o aviso: com isto ele também fica guardado na central de notificações (sininho). */
+export type NotifyMeta = { patientId: string; kind: NotificationKind };
+export type NotificationKind = "compromisso" | "lembrete" | "acompanhante" | "remedio" | "relato" | "gravacao" | "emergencia" | "pendencia" | "aviso";
+
+/** Guarda o aviso na central de cada pessoa (mesmo quem não tem push ligado). */
+export async function recordNotifications(userIds: string[], payload: PushPayload, meta: NotifyMeta) {
   const ids = [...new Set(userIds)].filter(Boolean);
+  if (!ids.length) return;
+  try {
+    const { error } = await createAdminClient()
+      .from("notifications")
+      .insert(ids.map((user_id) => ({ user_id, patient_id: meta.patientId, kind: meta.kind, title: payload.title.slice(0, 300), body: payload.body.slice(0, 2000), url: payload.url ?? null, tag: payload.tag ?? null })));
+    if (error) console.error("recordNotifications", error.code, error.message);
+  } catch (e) {
+    console.error("recordNotifications", (e as Error).message);
+  }
+}
+
+/**
+ * Envia push para todos os dispositivos dos usuários informados. Remove inscrições expiradas.
+ * Com `meta`, o aviso também vai para a central de notificações.
+ */
+export async function sendPushToUsers(userIds: string[], payload: PushPayload, meta?: NotifyMeta) {
+  const ids = [...new Set(userIds)].filter(Boolean);
+  if (meta) await recordNotifications(ids, payload, meta);
   if (!ids.length || !configure()) return { sent: 0 };
 
   const admin = createAdminClient();

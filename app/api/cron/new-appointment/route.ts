@@ -51,6 +51,6 @@ export async function POST(request: Request) {
     companion = p?.full_name || p?.email || companion;
   }
 
-  const r = await sendPushToUsers(targets, newAppointmentPush(appt, companion));
+  const r = await sendPushToUsers(targets, newAppointmentPush(appt, companion), { patientId: appt.patient_id, kind: "compromisso" });
   return NextResponse.json({ sent: r.sent, targets: targets.length });
 }

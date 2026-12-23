@@ -64,7 +64,7 @@ export async function GET(request: Request) {
       body: `${a.title} — ${when}${a.location ? ` · ${a.location}` : ""}${companion}${a.preparation ? `\nPreparo: ${a.preparation}` : ""}`,
       url: appointmentUrl(a),
       tag: `appt-${a.id}`,
-    });
+    }, { patientId: a.patient_id, kind: "lembrete" });
     sent += r.sent;
   }
   const missing = await remindMissingCompanion(admin, now);
@@ -114,7 +114,7 @@ async function remindMissingCompanion(admin: ReturnType<typeof createAdminClient
       body: `${a.title} — ${formatDateTime(a.starts_at)}\nQuem vai acompanhar? Toque para definir.`,
       url: `${appointmentUrl(a)}/editar`,
       tag: `appt-companion-${a.id}`,
-    });
+    }, { patientId: a.patient_id, kind: "acompanhante" });
     sent += r.sent;
   }
   return { checked: pending.length, sent };

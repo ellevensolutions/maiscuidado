@@ -82,7 +82,7 @@ export async function notifyJournalEntry(
       body: [line, `"${excerpt}"`, `— ${who}`].filter(Boolean).join("\n"),
       url: `/p/${e.patient_id}/diario#r-${e.id}`,
       tag: `journal-${e.id}`,
-    });
+    }, { patientId: e.patient_id, kind: "relato" });
   } catch (err) {
     console.error("notifyJournalEntry", (err as Error).message);
   }

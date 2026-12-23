@@ -60,7 +60,7 @@ export async function notifyAppointmentChange(
       body: `${label}: ${appt.title}\n${when}${appt.location ? ` · ${appt.location}` : ""}`,
       url: appointmentUrl(appt),
       tag: `appt-${appt.id}`,
-    });
+    }, { patientId: appt.patient_id, kind: "compromisso" });
   } catch (e) {
     console.error("notifyAppointmentChange", e);
   }
