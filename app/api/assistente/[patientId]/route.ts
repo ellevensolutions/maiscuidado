@@ -135,6 +135,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pat
               appointments: ctx.appointments,
               members: ctx.members,
               medications: ctx.medications,
+              pendings: ctx.pendings,
               attachments: attachments.map((a) => ({ name: a.name })),
             }),
           });

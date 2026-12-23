@@ -8,7 +8,7 @@ import { KIND_LABEL } from "./labels";
 import { formatDateTime } from "./dates";
 import type { AppointmentKind } from "./types";
 
-export type SuggestedPoint = { tipo: "medicamento" | "exame" | "retorno" | "alerta" | "outro"; texto: string };
+export type SuggestedPoint = { tipo: "medicamento" | "exame" | "encaminhamento" | "retorno" | "alerta" | "outro"; texto: string };
 
 const SUMMARY_TOOL = {
   name: "registrar_resumo",
@@ -28,11 +28,12 @@ const SUMMARY_TOOL = {
       },
       pontos: {
         type: "array",
-        description: "Itens que a família não pode perder.",
+        description:
+          "Itens que a família não pode perder. Um item por remédio novo receitado (medicamento: nome, dose e como tomar), por exame pedido (exame), por encaminhamento a outra especialidade (encaminhamento) e para o retorno (retorno).",
         items: {
           type: "object",
           properties: {
-            tipo: { type: "string", enum: ["medicamento", "exame", "retorno", "alerta", "outro"] },
+            tipo: { type: "string", enum: ["medicamento", "exame", "encaminhamento", "retorno", "alerta", "outro"] },
             texto: { type: "string" },
           },
           required: ["tipo", "texto"],
@@ -140,7 +141,7 @@ export async function processRecording(recordingId: string) {
         body: `${appt?.title ?? "Consulta"}: revise e salve o resumo.`,
         url: `/p/${rec.patient_id}/agenda/${rec.appointment_id}`,
         tag: `rec-${rec.id}`,
-      });
+      }, { patientId: rec.patient_id, kind: "gravacao" });
     }
   } catch (e) {
     console.error("processRecording", e);
