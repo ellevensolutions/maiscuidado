@@ -707,3 +707,13 @@ export async function setNotifyPending(patientId: string, userId: string, on: bo
   revalidatePath(back);
   redirect(back);
 }
+
+/** Família liga/desliga um tipo de aviso de uma pessoa (o paciente, ou a si mesma). */
+export async function setMemberAlert(patientId: string, userId: string, kind: string, on: boolean) {
+  const { supabase } = await requireMember(patientId);
+  const back = `/p/${patientId}/familia`;
+  const { error } = await supabase.rpc("set_member_alert", { p_patient: patientId, p_user: userId, p_kind: kind, p_on: on });
+  if (error) fail(back, error.message.includes("set_member_alert") ? "Rode a migração 0012_alertas_paciente.sql no Supabase." : error.message);
+  revalidatePath(back);
+  redirect(`${back}#alertas-${userId}`);
+}

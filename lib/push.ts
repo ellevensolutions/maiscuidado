@@ -1,6 +1,7 @@
 import "server-only";
 import * as webpush from "web-push";
 import { createAdminClient } from "./supabase/admin";
+import { alertOn, isPrefKind, type MemberAlerts } from "./alerts";
 
 let configured = false;
 function configure() {
@@ -18,6 +19,18 @@ export type PushPayload = { title: string; body: string; url?: string; tag?: str
 /** De onde veio o aviso: com isto ele também fica guardado na central de notificações (sininho). */
 export type NotifyMeta = { patientId: string; kind: NotificationKind };
 export type NotificationKind = "compromisso" | "lembrete" | "acompanhante" | "remedio" | "relato" | "gravacao" | "emergencia" | "pendencia" | "aviso";
+
+/** Tira quem desligou este tipo de aviso (ex.: a família desligou os lembretes do paciente). */
+async function filterByPrefs(ids: string[], meta: NotifyMeta) {
+  try {
+    const { data, error } = await createAdminClient().from("patient_members").select("*").eq("patient_id", meta.patientId).in("user_id", ids);
+    if (error || !data) return ids;
+    const off = new Set((data as (MemberAlerts & { user_id: string })[]).filter((m) => !alertOn(m, meta.kind as "compromisso")).map((m) => m.user_id));
+    return ids.filter((u) => !off.has(u));
+  } catch {
+    return ids;
+  }
+}
 
 /** Guarda o aviso na central de cada pessoa (mesmo quem não tem push ligado). */
 export async function recordNotifications(userIds: string[], payload: PushPayload, meta: NotifyMeta) {
@@ -38,7 +51,8 @@ export async function recordNotifications(userIds: string[], payload: PushPayloa
  * Com `meta`, o aviso também vai para a central de notificações.
  */
 export async function sendPushToUsers(userIds: string[], payload: PushPayload, meta?: NotifyMeta) {
-  const ids = [...new Set(userIds)].filter(Boolean);
+  let ids = [...new Set(userIds)].filter(Boolean);
+  if (meta && ids.length && isPrefKind(meta.kind)) ids = await filterByPrefs(ids, meta);
   if (meta) await recordNotifications(ids, payload, meta);
   if (!ids.length || !configure()) return { sent: 0 };
 

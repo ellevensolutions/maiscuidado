@@ -5,7 +5,8 @@ import { MEMBER_SELECT } from "@/lib/queries";
 import { ROLE_HELP, ROLE_LABEL, personName } from "@/lib/labels";
 import { formatDate } from "@/lib/dates";
 import { appOrigin } from "@/lib/url";
-import { changeMemberRole, createInvitation, removeMember, revokeInvitation, setNotifyPending, setSimpleMode, updateMember } from "../actions";
+import { changeMemberRole, createInvitation, removeMember, revokeInvitation, setMemberAlert, setNotifyPending, setSimpleMode, updateMember } from "../actions";
+import { ALERT_OPTIONS, alertOn, type MemberAlerts } from "@/lib/alerts";
 import type { Member, MemberRole } from "@/lib/types";
 
 type Invite = { id: string; email: string; full_name: string | null; role: MemberRole; relationship: string | null; token: string; expires_at: string; accepted_at: string | null };
@@ -19,7 +20,7 @@ export default async function FamiliaPage({
 }) {
   const { id } = await params;
   const { convite, erro } = await searchParams;
-  const { supabase, user, owner } = await requireMember(id);
+  const { supabase, user, owner, role: myRole } = await requireMember(id);
 
   const [{ data: patient }, { data: members }, { data: invites }] = await Promise.all([
     supabase.from("patients").select("full_name").eq("id", id).single(),
@@ -38,6 +39,40 @@ export default async function FamiliaPage({
       <TopBar title="Família e acompanhantes" back={`/p/${id}`} />
       <Main>
         <ErrorBox message={erro} />
+
+        {(myRole === "owner" || myRole === "family") &&
+          ((members ?? []) as unknown as (Member & MemberAlerts)[])
+            .filter((m) => m.role === "patient")
+            .map((m) => {
+              const first = personName(m.profiles).split(" ")[0];
+              return (
+                <Section key={`alertas-${m.user_id}`} title={`Notificações de ${first}`}>
+                  <div id={`alertas-${m.user_id}`} className="card space-y-1">
+                    <p className="pb-2 text-sm text-stone-600">
+                      Escolha o que chega no celular de {first}. Muitos avisos atrapalham: deixe só o que ajuda no dia a dia. Quem não recebe continua vendo tudo no app.
+                    </p>
+                    {ALERT_OPTIONS.map((o) => {
+                      const on = alertOn(m, o.kind);
+                      return (
+                        <form key={o.kind} action={setMemberAlert.bind(null, id, m.user_id, o.kind, !on)} className="flex items-center gap-3 border-t border-stone-100 py-2 first:border-0">
+                          <span className="text-2xl">{o.emoji}</span>
+                          <span className="flex-1 text-sm">
+                            <span className="block font-semibold">{o.label}</span>
+                            <span className="block text-stone-500">{o.help}</span>
+                          </span>
+                          <button
+                            aria-label={`${o.label}: ${on ? "ligado, toque para desligar" : "desligado, toque para ligar"}`}
+                            className={`relative h-8 w-14 shrink-0 rounded-full transition ${on ? "bg-brand-600" : "bg-stone-300"}`}
+                          >
+                            <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${on ? "left-7" : "left-1"}`} />
+                          </button>
+                        </form>
+                      );
+                    })}
+                  </div>
+                </Section>
+              );
+            })}
 
         <Section title="Quem tem acesso">
           <ul className="space-y-2">
@@ -82,17 +117,16 @@ export default async function FamiliaPage({
                         </form>
                       );
                     })()}
-                    {m.role !== "companion" &&
+                    {m.role !== "companion" && m.role !== "patient" &&
                       (() => {
                         const pref = (m as Member & { notify_pending?: boolean | null }).notify_pending;
-                        const on = m.role === "patient" ? pref === true : pref !== false;
+                        const on = pref !== false;
                         return (
                           <form action={setNotifyPending.bind(null, id, m.user_id, !on)} className="mt-3 flex items-center gap-3 rounded-xl bg-stone-50 p-3">
                             <span className="flex-1 text-sm">
                               <span className="block font-semibold">📋 Avisos de pendências {on ? "ligados" : "desligados"}</span>
                               <span className="block text-stone-500">
                                 Remédio para comprar, exame ou especialista para agendar: aviso na hora e lembrete diário às 9h.
-                                {m.role === "patient" ? " Para o paciente, vem desligado." : ""}
                               </span>
                             </span>
                             <button className="btn-secondary px-3 py-2 text-sm">{on ? "Desligar" : "Ligar"}</button>
