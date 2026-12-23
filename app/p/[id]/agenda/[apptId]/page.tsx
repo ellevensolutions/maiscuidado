@@ -19,10 +19,10 @@ export default async function AppointmentPage({
   searchParams,
 }: {
   params: Promise<{ id: string; apptId: string }>;
-  searchParams: Promise<{ erro?: string }>;
+  searchParams: Promise<{ erro?: string; ok?: string }>;
 }) {
   const { id, apptId } = await params;
-  const { erro } = await searchParams;
+  const { erro, ok } = await searchParams;
   const { supabase, user, full, owner } = await requireMember(id);
 
   const [{ data: a }, { data: entries }, { data: docs }, { data: recs }, { data: contacts }] = await Promise.all([
@@ -82,6 +82,7 @@ export default async function AppointmentPage({
       />
       <Main>
         <ErrorBox message={erro} />
+        {ok && <p className="rounded-xl bg-green-50 p-3 text-sm text-green-800">✅ {ok} {ok.includes("pendên") ? <Link href={`/p/${id}/pendencias`} className="font-semibold underline">Ver pendências</Link> : null}</p>}
         <div className="card space-y-2">
           <div className="flex items-start gap-3">
             <span className="text-3xl">{KIND_EMOJI[a.kind]}</span>

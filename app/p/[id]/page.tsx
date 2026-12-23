@@ -5,6 +5,7 @@ import { ageFrom, formatTime } from "@/lib/dates";
 import { dosesForDay } from "@/lib/meds";
 import { loadMedsForDay } from "@/lib/meds-server";
 import type { Patient } from "@/lib/types";
+import { isEscalated, pendingLine, type PendingTask } from "@/lib/pending";
 
 /**
  * Início: só botões grandes, em duas colunas, e o botão de emergência.
@@ -14,7 +15,7 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const { supabase, full, simple, owner } = await requireMember(id);
 
-  const [{ data: patient }, { data: next }, { count: docCount }, meds, { data: openAlert }] = await Promise.all([
+  const [{ data: patient }, { data: next }, { count: docCount }, meds, { data: openAlert }, { data: pendRows }] = await Promise.all([
     supabase.from("patients").select("id, full_name, birth_date").eq("id", id).single<Pick<Patient, "id" | "full_name" | "birth_date">>(),
     supabase
       .from("appointments")
@@ -36,8 +37,13 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
+    full
+      ? supabase.from("pending_tasks").select("id, kind, title, created_at, due_date").eq("patient_id", id).eq("status", "aberta").order("created_at")
+      : Promise.resolve({ data: [] }),
   ]);
   if (!patient) return null;
+  const pend = (pendRows ?? []) as Pick<PendingTask, "id" | "kind" | "title" | "created_at" | "due_date">[];
+  const showPending = full && !simple;
 
   const first = patient.full_name.split(" ")[0];
   const age = ageFrom(patient.birth_date);
@@ -57,6 +63,7 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
     { href: `/p/${id}/assistente`, icon: "💬", label: simple ? "Conversar" : "Assistente", hint: "Pergunte falando", show: true },
     { href: `/p/${id}/diario${simple ? "?novo=1" : ""}`, icon: "📓", label: simple ? "Como estou" : "Diário", hint: simple ? "Contar como foi o dia" : "Relatos e evolução", show: true },
     { href: `/p/${id}/contatos`, icon: "📇", label: "Contatos", hint: "Médicos e clínicas", show: true },
+    { href: `/p/${id}/pendencias`, icon: "📋", label: "Pendências", hint: pend.length ? `${pend.length} em aberto` : "Nada pendente", show: showPending },
     { href: `/p/${id}/familia`, icon: "👥", label: "Família", hint: owner ? "Convidar e editar" : "Quem acompanha", show: full && !simple },
     { href: `/p/${id}/ficha`, icon: "🩺", label: "Ficha", hint: age != null ? `${age} anos` : "Dados de saúde", show: full && !simple },
   ];
@@ -84,6 +91,25 @@ export default async function PatientHome({ params }: { params: Promise<{ id: st
             <span className="block text-sm text-red-100">Avisa todos da família na hora</span>
           </span>
         </Link>
+
+        {showPending && pend.length > 0 && (
+          <Link
+            href={`/p/${id}/pendencias`}
+            className={`card block space-y-1 ${pend.some((t) => isEscalated(t)) ? "border-amber-300 bg-amber-50" : "border-brand-200 bg-brand-50"}`}
+          >
+            <span className="block text-lg font-bold">
+              📋 {pend.length} pendência{pend.length > 1 ? "s" : ""} para resolver
+            </span>
+            <span className="block text-sm text-stone-700">
+              {pend.slice(0, 3).map((t) => (
+                <span key={t.id} className="block truncate">
+                  {pendingLine(t)}
+                </span>
+              ))}
+              {pend.length > 3 && <span className="block text-stone-500">e mais {pend.length - 3}…</span>}
+            </span>
+          </Link>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           {shown.map((t, i) => {

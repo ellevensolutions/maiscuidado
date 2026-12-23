@@ -7,9 +7,9 @@ import { scheduleLabel } from "@/lib/meds";
 import { formatPlainDate } from "@/lib/dates";
 import { setMyMedAlerts } from "../actions";
 
-export default async function RemediosPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ erro?: string }> }) {
+export default async function RemediosPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ erro?: string; ok?: string }> }) {
   const { id } = await params;
-  const { erro } = await searchParams;
+  const { erro, ok } = await searchParams;
   const { supabase, user, full, simple } = await requireMember(id);
   const [{ meds, logs, day }, { data: me }] = await Promise.all([
     loadMedsForDay(supabase, id),
@@ -25,6 +25,7 @@ export default async function RemediosPage({ params, searchParams }: { params: P
         <TopBar title="Meus remédios" back={`/p/${id}`} />
         <Main>
           <ErrorBox message={erro} />
+        {ok && <p className="rounded-xl bg-green-50 p-3 text-sm text-green-800">✅ {ok} {ok.includes("pendên") ? <Link href={`/p/${id}/pendencias`} className="font-semibold underline">Ver pendências</Link> : null}</p>}
           {!alertsOn && (
             <form action={setMyMedAlerts.bind(null, id, true)} className="card space-y-3 border-amber-300 bg-amber-50">
               <p className="text-lg font-semibold">🔔 Quer que o celular avise na hora de cada remédio?</p>
@@ -72,6 +73,7 @@ export default async function RemediosPage({ params, searchParams }: { params: P
       />
       <Main>
         <ErrorBox message={erro} />
+        {ok && <p className="rounded-xl bg-green-50 p-3 text-sm text-green-800">✅ {ok} {ok.includes("pendên") ? <Link href={`/p/${id}/pendencias`} className="font-semibold underline">Ver pendências</Link> : null}</p>}
 
         <form action={setMyMedAlerts.bind(null, id, !alertsOn)} className={`card flex items-center gap-3 ${alertsOn ? "border-brand-100 bg-brand-50" : "border-amber-300 bg-amber-50"}`}>
           <span className="text-2xl">{alertsOn ? "🔔" : "🔕"}</span>
