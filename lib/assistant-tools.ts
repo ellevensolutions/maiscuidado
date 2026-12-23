@@ -9,6 +9,8 @@ import { formatDateTime, formatPlainDate, fromLocalInput } from "./dates";
 import { notifyAppointmentChange } from "./notify";
 import type { AppointmentKind, AppointmentStatus, DocumentCategory, MemberRole } from "./types";
 import { WEEKDAYS, scheduleLabel, type Medication } from "./meds";
+import { PENDING_INFO, PENDING_KINDS, RESOLUTION_LABEL, cleanDraft, defaultTitle, draftSummary, isPendingKind, medFromDraft, todayBR, type PendingResolution, type PendingTask } from "./pending";
+import { closePendingTask, createPendingTask } from "./pending-server";
 
 /* ------------------------------------------------------------------ */
 /* Definições das ferramentas (o Claude só PROPÕE; a pessoa confirma)  */
@@ -90,6 +92,62 @@ const TOOL_DEFS: Record<string, Anthropic.Tool> = {
         observacao: { type: "string" },
       },
       required: ["anexo", "categoria", "titulo"],
+    },
+  },
+  criar_pendencia: {
+    name: "criar_pendencia",
+    description:
+      "Propõe criar uma PENDÊNCIA: algo que o médico pediu e a família precisa resolver. comprar_remedio (receita), agendar_exame (pedido de exame), agendar_consulta (encaminhamento para outra especialidade) ou outro. A família recebe push e lembrete diário até alguém confirmar.",
+    input_schema: {
+      type: "object",
+      properties: {
+        tipo: { type: "string", enum: PENDING_KINDS },
+        titulo: { type: "string", description: 'Curto e claro: "Comprar Losartana 50 mg", "Agendar endoscopia", "Agendar consulta: cardiologista"' },
+        especialidade: { type: "string", description: "Exame ou especialidade pedida" },
+        solicitado_por: { type: "string", description: "Médico que pediu" },
+        compromisso_id: { type: "string", description: "Consulta em que foi pedido, se houver" },
+        prazo: { type: "string", description: '"AAAA-MM-DD", se o médico deu prazo' },
+        observacoes: { type: "string", description: "Preparo, urgência, onde está o pedido etc." },
+        remedio_id: { type: "string", description: "Só para reposição de um remédio que JÁ está em uso (lista Remédios em uso)" },
+        remedio: {
+          type: "object",
+          description: "Para comprar_remedio novo: a posologia como está na receita. Vira o remédio na rotina quando alguém confirmar a compra.",
+          properties: {
+            nome: { type: "string" },
+            dose: { type: "string" },
+            como_tomar: { type: "string" },
+            para_que: { type: "string" },
+            receitado_por: { type: "string" },
+            horarios: { type: "array", items: { type: "string" }, description: '"HH:MM"' },
+            dias_semana: { type: "array", items: { type: "integer", minimum: 0, maximum: 6 } },
+            duracao_dias: { type: "integer", description: '"por 7 dias" = 7. Omitir = uso contínuo.' },
+            se_necessario: { type: "boolean" },
+          },
+        },
+      },
+      required: ["tipo", "titulo"],
+    },
+  },
+  concluir_pendencia: {
+    name: "concluir_pendencia",
+    description:
+      'Propõe encerrar uma pendência quando a pessoa contar que resolveu. comprado/ja_tinha: o remédio entra na rotina com a posologia guardada (pode ajustar horários e início). agendado: cria o compromisso na agenda (precisa de data e hora). feito: outra providência concluída. nao_fara: não vai ser feito (informe o motivo).',
+    input_schema: {
+      type: "object",
+      properties: {
+        pendencia_id: { type: "string" },
+        resultado: { type: "string", enum: ["comprado", "ja_tinha", "agendado", "feito", "nao_fara"] },
+        motivo: { type: "string", description: "Obrigatório em nao_fara; observação nos demais" },
+        inicio_remedio: { type: "string", description: 'comprado/ja_tinha: "AAAA-MM-DD" de quando começa. Omitir = hoje.' },
+        horarios: { type: "array", items: { type: "string" }, description: "comprado/ja_tinha: só se a pessoa disser outros horários" },
+        data_hora: { type: "string", description: `agendado: ${DATETIME_DESC}` },
+        local: { type: "string" },
+        profissional: { type: "string" },
+        acompanhante_id: { type: "string" },
+        acompanhante_nome: { type: "string" },
+        preparo: { type: "string" },
+      },
+      required: ["pendencia_id", "resultado"],
     },
   },
   criar_remedio: {
@@ -217,6 +275,8 @@ export function toolsForRole(role: MemberRole): Anthropic.Tool[] {
     TOOL_DEFS.atualizar_remedio,
     TOOL_DEFS.registrar_relato,
     TOOL_DEFS.salvar_contato,
+    TOOL_DEFS.criar_pendencia,
+    TOOL_DEFS.concluir_pendencia,
   ];
   return role === "owner" ? [...base, TOOL_DEFS.convidar_pessoa] : base;
 }
@@ -226,8 +286,8 @@ export function actionInstructions(role: MemberRole) {
     role === "companion"
       ? "registrar anotações e anexar documentos nas consultas que você acompanha e registrar relatos no Diário de saúde"
       : role === "owner"
-        ? "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar relatos no Diário de saúde, cadastrar contatos de médicos e clínicas e convidar pessoas"
-        : "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, registrar relatos no Diário de saúde e cadastrar contatos de médicos e clínicas";
+        ? "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, criar e concluir pendências (comprar remédio, agendar exame ou especialista), registrar relatos no Diário de saúde, cadastrar contatos de médicos e clínicas e convidar pessoas"
+        : "agendar, remarcar, cancelar ou marcar consultas como realizadas, registrar resumo, anotações, atualizar a ficha, anexar documentos, cadastrar/alterar/suspender remédios, criar e concluir pendências (comprar remédio, agendar exame ou especialista), registrar relatos no Diário de saúde e cadastrar contatos de médicos e clínicas";
   return `AÇÕES
 Você também pode preparar ações no prontuário usando as ferramentas: ${allowed}.
 - Toda ação vira um cartão que a pessoa precisa CONFIRMAR. Nunca diga que já salvou; diga em uma frase o que preparou e peça para conferir e confirmar no cartão.
@@ -239,14 +299,23 @@ Você também pode preparar ações no prontuário usando as ferramentas: ${allo
 - Várias ações numa só mensagem são permitidas (ex.: agendar e registrar preparo). Não faça ações que não foram pedidas, exceto anexar documentos enviados.
 - Remédios: cadastre com criar_remedio (não na ficha). Horários sempre "HH:MM"; "de 12 em 12 horas a partir das 8" = ["08:00","20:00"]; "por 7 dias" = calcule o fim a partir do início. Se faltar horário e não for "se necessário", pergunte. Não há registro de doses tomadas: os alertas só avisam o horário.
 - DIÁRIO DE SAÚDE: quando alguém contar como a paciente está ou o que sentiu ("hoje tive tontura forte", "estou bem melhor da depressão"), proponha registrar_relato com as palavras da pessoa, o humor, os sintomas e a intensidade que ela disse (não deduza o que não foi dito). Acolha numa frase; em sinais de alarme (dor no peito, falta de ar forte, desmaio, fala enrolada, queda com batida na cabeça, pensamentos de se machucar), oriente ligar 192 (ou CVV 188 para apoio emocional) antes de qualquer outra coisa.
+- PENDÊNCIAS (só para quem tem acesso completo): tudo que o médico pede vira pendência, para não passar batido. NÃO coloque direto na agenda nem na rotina de remédios.
+  • Remédio receitado → criar_pendencia tipo "comprar_remedio" com a posologia em "remedio". Ele só entra na rotina quando alguém confirmar a compra.
+  • Pedido de exame → criar_pendencia "agendar_exame" (um por exame, ou um só se forem feitos juntos no mesmo laboratório).
+  • Encaminhamento para outra especialidade → criar_pendencia "agendar_consulta".
+  • Se a pessoa disser que JÁ tem o remédio em casa ou que JÁ agendou, não crie pendência: use criar_remedio / criar_compromisso direto.
+  • Remédio que já está em "Remédios em uso" com a mesma posologia (reposição) → criar_pendencia com remedio_id e sem "remedio". Se a posologia mudou, proponha também atualizar_remedio.
+  • Antes de criar, confira "Pendências em aberto" para não duplicar.
+  • Quando alguém contar que resolveu ("comprei a losartana", "marquei a endoscopia para dia 10 às 8h no Fleury"), proponha concluir_pendencia com o pendencia_id. Para "agendado" é preciso data e hora; se faltar, pergunte.
 - RECEITA MÉDICA (anexada ou já guardada): é prioridade. Faça sempre:
   1) Em 2–4 linhas, diga o que leu: profissional, data e a lista de remédios com a posologia como está escrita.
   2) Se o arquivo foi anexado agora (e não está marcado como já guardado), proponha anexar_documento com categoria "receita" e título "Receita — <profissional> — <data>".
-  3) Proponha um criar_remedio para CADA remédio da receita: nome e dose exatamente como escritos; como_tomar com a orientação (ex.: "após o almoço"); receitado_por com o profissional; inicio = hoje; alertas = true.
+  3) Proponha um criar_pendencia tipo "comprar_remedio" para CADA remédio da receita: titulo "Comprar <nome e concentração>"; solicitado_por = profissional; remedio com nome e dose exatamente como escritos, como_tomar com a orientação (ex.: "após o almoço"), receitado_por, horarios e duracao_dias.
      • "de 24/24h" ou "1x ao dia" sem horário → ["08:00"]; "12/12h" → ["08:00","20:00"]; "8/8h" → ["08:00","16:00","00:00"]; "6/6h" → ["06:00","12:00","18:00","00:00"]; "à noite/ao deitar" → ["21:00"]; "em jejum" → ["07:00"].
-     • "por N dias" → fim = hoje + N − 1. Sem duração → uso contínuo. "se dor", "se febre", "se necessário" → se_necessario = true.
-     • Se o remédio já existe em "Remédios em uso", proponha atualizar_remedio em vez de criar outro.
-  4) Avise numa frase quais horários você sugeriu por conta própria, para a pessoa ajustar antes de confirmar ("pode me dizer outro horário que eu ajusto"). Se algo estiver ilegível, diga o que não deu para ler e não invente.
+     • "por N dias" → duracao_dias = N. Sem duração → uso contínuo (omitir). "se dor", "se febre", "se necessário" → se_necessario = true.
+     • Se a pessoa disser que já tem o remédio em casa, use criar_remedio (início hoje) em vez da pendência.
+  4) Avise numa frase quais horários você sugeriu por conta própria (podem ser ajustados ao confirmar a compra). Se algo estiver ilegível, diga o que não deu para ler e não invente.
+- PEDIDO DE EXAME ou ENCAMINHAMENTO (anexado): diga o que leu, proponha anexar_documento (categoria "pedido_medico") e um criar_pendencia para cada exame/especialidade, com observacoes sobre preparo se houver.
 - Não é possível excluir nada pelo assistente; para cancelar uma consulta, use status "cancelado"; para parar um remédio, use atualizar_remedio com ativo=false.`;
 }
 
@@ -261,6 +330,7 @@ type Lookups = {
   members: Map<string, string>;
   medications: Map<string, Medication>;
   attachments: { name: string }[];
+  pendings?: Map<string, Pick<PendingTask, "id" | "kind" | "title" | "med_draft" | "medication_id">>;
 };
 
 const FICHA_LABEL: Record<string, string> = {
@@ -422,6 +492,48 @@ export function buildPreview(name: string, input: Record<string, unknown>, lk: L
           s("quando") ? `🕒 ${localLabel(s("quando"))}` : "",
         ].filter(Boolean),
       };
+    }
+    case "criar_pendencia": {
+      const kind = isPendingKind(input.tipo) ? input.tipo : "outro";
+      const info = PENDING_INFO[kind];
+      const draft = cleanDraft(input.remedio);
+      const existing = s("remedio_id") ? lk.medications.get(s("remedio_id")) : undefined;
+      return {
+        title: `Criar pendência: ${info.emoji} ${defaultTitle(kind, s("titulo")) || s("titulo")}`,
+        lines: [
+          info.label,
+          kind === "comprar_remedio" && existing ? `🔁 Reposição de ${existing.name} (já na rotina)` : "",
+          kind === "comprar_remedio" && draftSummary(draft) ? `💊 ${draftSummary(draft)}` : "",
+          s("especialidade") && kind !== "comprar_remedio" ? `🩺 ${s("especialidade")}` : "",
+          s("solicitado_por") && `Pedido por ${s("solicitado_por")}`,
+          s("compromisso_id") ? `🔗 Da consulta ${appt(s("compromisso_id"))}` : "",
+          s("prazo") && /^\d{4}-\d{2}-\d{2}$/.test(s("prazo")) ? `📅 Resolver até ${formatPlainDate(s("prazo"))}` : "",
+          s("observacoes"),
+          "🔔 A família recebe aviso agora e lembrete diário às 9h até resolver.",
+        ].filter(Boolean) as string[],
+      };
+    }
+    case "concluir_pendencia": {
+      const t = lk.pendings?.get(s("pendencia_id"));
+      const res = (s("resultado") || "feito") as PendingResolution;
+      const lines: string[] = [];
+      if (!t) lines.push("Pendência não encontrada.");
+      if (t && (res === "comprado" || res === "ja_tinha") && !t.medication_id) {
+        const m = medFromDraft({ title: t.title, med_draft: t.med_draft, requested_by: null }, /^\d{4}-\d{2}-\d{2}$/.test(s("inicio_remedio")) ? s("inicio_remedio") : todayBR());
+        const times = Array.isArray(input.horarios) ? (input.horarios as unknown[]).map(String) : m.times ?? [];
+        lines.push(`💊 Entra na rotina: ${m.name}${m.dosage ? ` · ${m.dosage}` : ""}`);
+        lines.push(`🕒 ${m.as_needed ? "Se necessário" : times.length ? times.join(", ") : "sem horário — diga os horários"}`);
+        lines.push(`📅 A partir de ${formatPlainDate(m.start_date!)}${m.end_date ? ` até ${formatPlainDate(m.end_date)}` : " · uso contínuo"}`);
+      }
+      if (res === "agendado") {
+        lines.push(s("data_hora") ? `📅 ${localLabel(s("data_hora"))}` : "📅 Falta data e hora");
+        if (s("local")) lines.push(`📍 ${s("local")}`);
+        if (s("profissional")) lines.push(`🩺 ${s("profissional")}`);
+        if (companion()) lines.push(`👤 Acompanhante: ${companion()}`);
+        if (s("preparo")) lines.push(`⚠️ Preparo: ${s("preparo")}`);
+      }
+      if (s("motivo")) lines.push(s("motivo"));
+      return { title: `${RESOLUTION_LABEL[res] ?? "Concluir"}: ${t?.title ?? "pendência"}`, lines };
     }
     case "convidar_pessoa":
       return {
@@ -688,6 +800,100 @@ export async function executeAction(
         }
         await notifyJournalEntry(data, userId);
         return { ok: true, message: "Relato salvo no Diário.", url: `/p/${patientId}/diario#r-${data.id}` };
+      }
+
+      case "criar_pendencia": {
+        const kind = isPendingKind(input.tipo) ? input.tipo : null;
+        if (!kind) return { ok: false, error: "Tipo de pendência inválido." };
+        const title = defaultTitle(kind, str(input.titulo) ?? "");
+        const medId = str(input.remedio_id);
+        const draft = cleanDraft(input.remedio);
+        const t = await createPendingTask(supabase, patientId, userId, {
+          kind,
+          title,
+          details: str(input.observacoes),
+          specialty: str(input.especialidade),
+          requested_by: str(input.solicitado_por),
+          source: kind === "comprar_remedio" ? "receita" : "assistente",
+          source_appointment_id: str(input.compromisso_id),
+          due_date: str(input.prazo),
+          medication_id: kind === "comprar_remedio" && medId && UUID.test(medId) ? medId : null,
+          med_draft: kind === "comprar_remedio" ? { nome: title.replace(/^comprar\s+/i, ""), receitado_por: str(input.solicitado_por) ?? undefined, ...(draft ?? {}) } : null,
+        });
+        return { ok: true, message: `Pendência criada: ${t.title}. A família foi avisada.`, url: `/p/${patientId}/pendencias/${t.id}` };
+      }
+
+      case "concluir_pendencia": {
+        const id = str(input.pendencia_id);
+        const res = str(input.resultado) as PendingResolution | null;
+        if (!id || !UUID.test(id) || !res || !["comprado", "ja_tinha", "agendado", "feito", "nao_fara"].includes(res)) return { ok: false, error: "Pendência inválida." };
+        const { data: tRow } = await supabase.from("pending_tasks").select("id, kind, title, med_draft, medication_id, requested_by, specialty, details, status").eq("id", id).eq("patient_id", patientId).maybeSingle();
+        if (!tRow) return { ok: false, error: "Pendência não encontrada." };
+        const t = tRow as unknown as PendingTask;
+        if (t.status !== "aberta") return { ok: false, error: "Esta pendência já foi encerrada." };
+        const note = str(input.motivo);
+        if (res === "nao_fara" && !note) return { ok: false, error: "Diga o motivo." };
+
+        if ((res === "comprado" || res === "ja_tinha") && t.kind === "comprar_remedio" && !t.medication_id) {
+          const inicio = str(input.inicio_remedio);
+          const m = medFromDraft(t, inicio && /^\d{4}-\d{2}-\d{2}$/.test(inicio) ? inicio : todayBR());
+          if (Array.isArray(input.horarios)) {
+            const times = [...new Set((input.horarios as unknown[]).map((x) => String(x).trim()))].sort();
+            if (times.some((x) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(x))) return { ok: false, error: "Horário inválido." };
+            m.times = times;
+            if (times.length) m.as_needed = false;
+          }
+          if (!m.as_needed && !m.times?.length) return { ok: false, error: "Faltam os horários do remédio: diga em que horários vai tomar." };
+          const { data: med, error } = await supabase.from("medications").insert({ ...m, patient_id: patientId }).select("id, name").single();
+          if (error || !med) return { ok: false, error: medDbError(error, "Sem permissão para cadastrar remédios.") };
+          try {
+            await closePendingTask(supabase, patientId, id, userId, res, { note, medication_id: med.id, pushExtra: `${med.name} entrou na rotina de remédios.` });
+          } catch (e) {
+            await supabase.from("medications").delete().eq("id", med.id);
+            return { ok: false, error: (e as Error).message };
+          }
+          if (!m.as_needed) {
+            const { data: me } = await supabase.from("patient_members").select("med_alerts").eq("patient_id", patientId).eq("user_id", userId).single();
+            if (me && !me.med_alerts) await supabase.rpc("set_med_alerts", { p_patient: patientId, p_on: true });
+          }
+          return { ok: true, message: `${med.name} entrou na rotina e a pendência foi encerrada.`, url: `/p/${patientId}/remedios` };
+        }
+
+        if (res === "agendado") {
+          if (t.kind !== "agendar_exame" && t.kind !== "agendar_consulta") return { ok: false, error: "Esta pendência não é de agendamento." };
+          if (!str(input.data_hora)) return { ok: false, error: "Falta a data e a hora." };
+          const what = t.title.replace(/^agendar\s+(consulta:\s*)?/i, "").trim() || t.title;
+          const row = {
+            ...apptRow(
+              {
+                tipo: t.kind === "agendar_exame" ? "exame" : "consulta",
+                titulo: what.charAt(0).toUpperCase() + what.slice(1),
+                especialidade: t.specialty ?? (t.kind === "agendar_consulta" ? what : undefined),
+                profissional: input.profissional,
+                local: input.local,
+                inicio: input.data_hora,
+                acompanhante_id: input.acompanhante_id,
+                acompanhante_nome: input.acompanhante_nome,
+                preparo: str(input.preparo) ?? t.details ?? undefined,
+              },
+              false,
+            ),
+            patient_id: patientId,
+          };
+          const { data: ap, error } = await supabase.from("appointments").insert(row).select("id, title, starts_at").single();
+          if (error || !ap) return { ok: false, error: error?.message ?? "Não foi possível agendar." };
+          try {
+            await closePendingTask(supabase, patientId, id, userId, "agendado", { note, result_appointment_id: ap.id });
+          } catch (e) {
+            await supabase.from("appointments").delete().eq("id", ap.id);
+            return { ok: false, error: (e as Error).message };
+          }
+          return { ok: true, message: `Agendado: ${ap.title} — ${formatDateTime(ap.starts_at)}. Pendência encerrada.`, url: `/p/${patientId}/agenda/${ap.id}` };
+        }
+
+        await closePendingTask(supabase, patientId, id, userId, res, { note });
+        if (t.medication_id && (res === "comprado" || res === "ja_tinha")) await supabase.from("medications").update({ active: true }).eq("id", t.medication_id).eq("patient_id", patientId);
+        return { ok: true, message: `Pendência encerrada: ${t.title}.`, url: `/p/${patientId}/pendencias/${id}` };
       }
 
       case "convidar_pessoa": {
