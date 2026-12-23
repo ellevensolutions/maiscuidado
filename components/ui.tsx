@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { NotificationBell } from "./NotificationBell";
 
 export function TopBar({ title, back, right }: { title: string; back?: string; right?: React.ReactNode }) {
   return (
@@ -11,6 +12,7 @@ export function TopBar({ title, back, right }: { title: string; back?: string; r
         )}
         <h1 className="flex-1 truncate text-lg font-bold">{title}</h1>
         {right}
+        <NotificationBell />
       </div>
     </header>
   );
