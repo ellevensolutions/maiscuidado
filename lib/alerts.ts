@@ -11,8 +11,8 @@ export const isPrefKind = (k: string): k is PrefKind => (PREF_KINDS as readonly 
 
 export const ALERT_OPTIONS: { kind: AlertKind; emoji: string; label: string; help: string }[] = [
   { kind: "remedio", emoji: "💊", label: "Hora do remédio", help: "Aviso no horário de cada dose." },
-  { kind: "compromisso", emoji: "📅", label: "Novo agendamento ou mudança", help: "Quando alguém marca, remarca ou cancela." },
-  { kind: "lembrete", emoji: "⏰", label: "Lembrete de consulta", help: "Na véspera e 2 horas antes." },
+  { kind: "compromisso", emoji: "📅", label: "Consultas e exames agendados", help: "Quando alguém marca, remarca ou cancela." },
+  { kind: "lembrete", emoji: "⏰", label: "Lembrete de consultas e exames", help: "Na véspera e 2 horas antes." },
   { kind: "pendencia", emoji: "📋", label: "Pendências", help: "Remédio para comprar, exame ou especialista para agendar (e o lembrete das 9h)." },
   { kind: "relato", emoji: "📓", label: "Relatos do diário", help: "Quando outra pessoa registra como o paciente está." },
   { kind: "emergencia", emoji: "🆘", label: "Emergência", help: "Quando outra pessoa aciona o botão de emergência." },
@@ -20,9 +20,14 @@ export const ALERT_OPTIONS: { kind: AlertKind; emoji: string; label: string; hel
 
 export type MemberAlerts = { role: string; med_alerts?: boolean | null; notify_pending?: boolean | null; notify_prefs?: Record<string, unknown> | null };
 
-/** Padrão quando ninguém escolheu: o paciente não recebe relatos nem pendências; o resto recebe. */
+/**
+ * Padrão quando ninguém escolheu.
+ * Paciente: só hora do remédio, consultas/exames agendados e os lembretes deles.
+ * Demais: recebem tudo.
+ */
 export function prefDefault(role: string, kind: PrefKind) {
-  return !(role === "patient" && kind === "relato");
+  if (role === "patient") return kind === "compromisso" || kind === "lembrete";
+  return true;
 }
 
 export function alertOn(m: MemberAlerts, kind: AlertKind) {
