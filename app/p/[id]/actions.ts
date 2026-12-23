@@ -8,6 +8,8 @@ import { cleanIntensity, cleanList, cleanMood } from "@/lib/journal";
 import { notifyJournalEntry } from "@/lib/journal-server";
 import { isKind } from "@/lib/contacts";
 import { ackEmergency, resolveEmergency, triggerEmergency, type Loc } from "@/lib/emergency";
+import { closePendingTask, createPendingTask } from "@/lib/pending-server";
+import { defaultTitle, isPendingKind, type PendingResolution, type PendingTask } from "@/lib/pending";
 import type { AppointmentKind, AppointmentStatus, MemberRole } from "@/lib/types";
 
 const str = (fd: FormData, k: string) => {
@@ -46,11 +48,8 @@ export async function updatePatient(patientId: string, fd: FormData) {
 
 /* --------------------------------- Agenda --------------------------------- */
 
-export async function saveAppointment(patientId: string, apptId: string | null, fd: FormData) {
-  const { supabase, user, full } = await requireMember(patientId);
-  const back = apptId ? `/p/${patientId}/agenda/${apptId}/editar` : `/p/${patientId}/agenda/nova`;
-  if (!full) fail(back, "Sem permissão para editar a agenda.");
-
+/** Lê o formulário de compromisso (AppointmentForm). */
+function apptRowFrom(patientId: string, fd: FormData, back: string) {
   const title = str(fd, "title");
   const starts_at = fromLocalInput(str(fd, "starts_at"));
   if (!title || !starts_at) fail(back, "Informe o título e a data/hora.");
@@ -62,7 +61,7 @@ export async function saveAppointment(patientId: string, apptId: string | null, 
   if (comp.startsWith("user:")) companion_user_id = comp.slice(5);
   else if (comp === "outro") companion_name = str(fd, "companion_name");
 
-  const row = {
+  return {
     patient_id: patientId,
     kind: (str(fd, "kind") ?? "consulta") as AppointmentKind,
     title,
@@ -78,6 +77,14 @@ export async function saveAppointment(patientId: string, apptId: string | null, 
     summary: str(fd, "summary"),
     next_steps: str(fd, "next_steps"),
   };
+}
+
+export async function saveAppointment(patientId: string, apptId: string | null, fd: FormData) {
+  const { supabase, user, full } = await requireMember(patientId);
+  const back = apptId ? `/p/${patientId}/agenda/${apptId}/editar` : `/p/${patientId}/agenda/nova`;
+  if (!full) fail(back, "Sem permissão para editar a agenda.");
+
+  const row = apptRowFrom(patientId, fd, back);
 
   if (!apptId) {
     const { data, error } = await supabase.from("appointments").insert(row).select().single();
@@ -280,9 +287,40 @@ export async function applyRecording(
     if (error) fail(back, error.message);
   }
 
+  // Itens marcados do áudio viram pendências
+  const picked = fd.getAll("pend").map((v) => Number(v)).filter((n) => Number.isInteger(n) && n >= 0);
+  let created = 0;
+  if (full && picked.length) {
+    const [{ data: recRow }, { data: appt }] = await Promise.all([
+      supabase.from("recordings").select("suggested_points").eq("id", recordingId).eq("patient_id", patientId).maybeSingle(),
+      supabase.from("appointments").select("professional, title").eq("id", apptId).maybeSingle(),
+    ]);
+    const points = ((recRow?.suggested_points ?? []) as { tipo: string; texto: string }[]).filter((_, i) => picked.includes(i));
+    for (const p of points) {
+      const kind = p.tipo === "medicamento" ? "comprar_remedio" : p.tipo === "exame" ? "agendar_exame" : p.tipo === "encaminhamento" || p.tipo === "retorno" ? "agendar_consulta" : null;
+      if (!kind) continue;
+      const text = p.texto.trim().slice(0, 160);
+      try {
+        await createPendingTask(supabase, patientId, user.id, {
+          kind,
+          title: p.tipo === "retorno" ? `Agendar retorno${appt?.professional ? ` com ${appt.professional}` : ""}` : defaultTitle(kind, text.split(/[,;(]/)[0].trim()),
+          details: text,
+          requested_by: appt?.professional ?? null,
+          source: "consulta",
+          source_appointment_id: apptId,
+          specialty: p.tipo === "retorno" ? appt?.title ?? null : null,
+          med_draft: kind === "comprar_remedio" ? { nome: text.split(/[,;(]/)[0].trim() } : null,
+        });
+        created++;
+      } catch (e) {
+        console.error("applyRecording pendência", (e as Error).message);
+      }
+    }
+  }
+
   await supabase.from("recordings").update({ applied_at: new Date().toISOString() }).eq("id", recordingId);
-  revalidatePath(back);
-  redirect(back);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(created ? `${back}?ok=${encodeURIComponent(`${created} pendência${created > 1 ? "s" : ""} criada${created > 1 ? "s" : ""}.`)}` : back);
 }
 
 export async function deleteRecording(patientId: string, apptId: string, recordingId: string) {
@@ -302,11 +340,8 @@ export async function deleteRecording(patientId: string, apptId: string, recordi
 
 /* ------------------------------ Remédios ------------------------------ */
 
-export async function saveMedication(patientId: string, medId: string | null, fd: FormData) {
-  const { supabase, full } = await requireMember(patientId);
-  const back = medId ? `/p/${patientId}/remedios/${medId}` : `/p/${patientId}/remedios/novo`;
-  if (!full) fail(`/p/${patientId}/remedios`, "Só familiares podem cadastrar remédios.");
-
+/** Lê o formulário de remédio (MedicationForm). */
+function medRowFrom(patientId: string, fd: FormData, back: string) {
   const name = str(fd, "name");
   if (!name) fail(back, "Informe o nome do remédio.");
   const asNeeded = fd.get("as_needed") === "on";
@@ -321,7 +356,7 @@ export async function saveMedication(patientId: string, medId: string | null, fd
     .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
   const continuous = fd.get("continuous") === "on";
 
-  const row = {
+  return {
     patient_id: patientId,
     name,
     dosage: str(fd, "dosage"),
@@ -335,6 +370,14 @@ export async function saveMedication(patientId: string, medId: string | null, fd
     as_needed: asNeeded,
     notify: fd.get("notify") === "on",
   };
+}
+
+export async function saveMedication(patientId: string, medId: string | null, fd: FormData) {
+  const { supabase, full } = await requireMember(patientId);
+  const back = medId ? `/p/${patientId}/remedios/${medId}` : `/p/${patientId}/remedios/novo`;
+  if (!full) fail(`/p/${patientId}/remedios`, "Só familiares podem cadastrar remédios.");
+
+  const row = medRowFrom(patientId, fd, back);
   const q = medId
     ? supabase.from("medications").update(row).eq("id", medId).eq("patient_id", patientId)
     : supabase.from("medications").insert(row);
@@ -495,4 +538,172 @@ export async function deleteContact(patientId: string, contactId: string) {
   await supabase.from("care_contacts").delete().eq("id", contactId).eq("patient_id", patientId);
   revalidatePath(`/p/${patientId}`, "layout");
   redirect(`/p/${patientId}/contatos`);
+}
+
+/* ------------------------------ Pendências ------------------------------ */
+
+const pendBase = (patientId: string) => `/p/${patientId}/pendencias`;
+
+export async function createPending(patientId: string, fd: FormData) {
+  const { supabase, user, full } = await requireMember(patientId);
+  const back = `${pendBase(patientId)}/nova`;
+  if (!full) fail(pendBase(patientId), "Sem permissão.");
+  const kind = str(fd, "kind");
+  if (!isPendingKind(kind)) fail(back, "Escolha o tipo da pendência.");
+  const what = str(fd, "what") ?? "";
+  const title = str(fd, "title") ?? defaultTitle(kind, what);
+  if (!title) fail(back, kind === "comprar_remedio" ? "Informe o nome do remédio." : "Diga o que precisa ser feito.");
+  const times = String(fd.get("horarios") ?? "")
+    .split(/[,;\s]+/)
+    .map((t) => t.trim().replace(/^(\d)(:\d\d)$/, "0$1$2").replace(/^(\d{1,2})h$/, (_, h) => `${h.padStart(2, "0")}:00`))
+    .filter(Boolean);
+  let task: PendingTask;
+  try {
+    task = await createPendingTask(supabase, patientId, user.id, {
+      kind,
+      title,
+      details: str(fd, "details"),
+      specialty: str(fd, "specialty"),
+      requested_by: str(fd, "requested_by"),
+      due_date: str(fd, "due_date"),
+      source_appointment_id: str(fd, "source_appointment_id"),
+      med_draft:
+        kind === "comprar_remedio"
+          ? {
+              nome: what || title.replace(/^comprar\s+/i, ""),
+              dose: str(fd, "dose") ?? undefined,
+              como_tomar: str(fd, "como_tomar") ?? undefined,
+              receitado_por: str(fd, "requested_by") ?? undefined,
+              horarios: times,
+              duracao_dias: Number(str(fd, "duracao_dias")) || null,
+              se_necessario: fd.get("se_necessario") === "on",
+            }
+          : null,
+    });
+  } catch (e) {
+    fail(back, (e as Error).message);
+  }
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`${pendBase(patientId)}/${task.id}?ok=criada`);
+}
+
+/** "Eu cuido disso" / "Soltar". */
+export async function assumePending(patientId: string, taskId: string, take: boolean) {
+  const { supabase, user, full } = await requireMember(patientId);
+  if (!full) fail(pendBase(patientId), "Sem permissão.");
+  const { error } = await supabase
+    .from("pending_tasks")
+    .update(take ? { assigned_to: user.id, assigned_at: new Date().toISOString() } : { assigned_to: null, assigned_at: null })
+    .eq("id", taskId)
+    .eq("patient_id", patientId);
+  if (error) fail(`${pendBase(patientId)}/${taskId}`, error.message);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`${pendBase(patientId)}/${taskId}`);
+}
+
+/** Resolver sem formulário: "feito", "não vou fazer" ou reposição de remédio já cadastrado. */
+export async function resolvePendingSimple(patientId: string, taskId: string, resolution: PendingResolution, fd: FormData) {
+  const { supabase, user, full } = await requireMember(patientId);
+  const back = `${pendBase(patientId)}/${taskId}`;
+  if (!full) fail(back, "Sem permissão.");
+  if (!["feito", "nao_fara", "comprado", "ja_tinha"].includes(resolution)) fail(back, "Opção inválida.");
+  try {
+    const t = await closePendingTask(supabase, patientId, taskId, user.id, resolution, { note: str(fd, "note") });
+    // Reposição de remédio que já está na rotina: garante que continua ativo
+    if (t.medication_id && (resolution === "comprado" || resolution === "ja_tinha")) {
+      await supabase.from("medications").update({ active: true }).eq("id", t.medication_id).eq("patient_id", patientId);
+    }
+  } catch (e) {
+    fail(back, (e as Error).message);
+  }
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`${back}?ok=resolvida`);
+}
+
+/** "Comprei" / "Já tenho em casa": cadastra o remédio na rotina e fecha a pendência. */
+export async function resolvePurchase(patientId: string, taskId: string, resolution: "comprado" | "ja_tinha", fd: FormData) {
+  const { supabase, user, full } = await requireMember(patientId);
+  const back = `${pendBase(patientId)}/${taskId}/comprei${resolution === "ja_tinha" ? "?como=ja_tinha" : ""}`;
+  if (!full) fail(pendBase(patientId), "Sem permissão.");
+  const row = medRowFrom(patientId, fd, back);
+  const { data: med, error } = await supabase.from("medications").insert(row).select("id, name, notify, as_needed").single();
+  if (error || !med) fail(back, error?.message ?? "Não foi possível cadastrar o remédio.");
+  try {
+    await closePendingTask(supabase, patientId, taskId, user.id, resolution, {
+      medication_id: med.id,
+      pushExtra: `${med.name} entrou na rotina de remédios.`,
+    });
+  } catch (e) {
+    await supabase.from("medications").delete().eq("id", med.id); // outra pessoa já resolveu: desfaz
+    fail(`${pendBase(patientId)}/${taskId}`, (e as Error).message);
+  }
+  // Quem confirmou passa a receber os alertas de horário
+  if (med.notify && !med.as_needed) {
+    const { data: me } = await supabase.from("patient_members").select("med_alerts").eq("patient_id", patientId).eq("user_id", user.id).single();
+    if (me && !me.med_alerts) await supabase.rpc("set_med_alerts", { p_patient: patientId, p_on: true });
+  }
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`/p/${patientId}/remedios?ok=${encodeURIComponent(`${med.name} entrou na rotina.`)}`);
+}
+
+/** "Agendei": cria o compromisso na agenda e fecha a pendência. */
+export async function resolveSchedule(patientId: string, taskId: string, fd: FormData) {
+  const { supabase, user, full } = await requireMember(patientId);
+  const back = `${pendBase(patientId)}/${taskId}/agendei`;
+  if (!full) fail(pendBase(patientId), "Sem permissão.");
+  const row = apptRowFrom(patientId, fd, back);
+  const { data: appt, error } = await supabase.from("appointments").insert(row).select("id, title, starts_at").single();
+  if (error || !appt) fail(back, error?.message ?? "Não foi possível agendar.");
+  try {
+    await closePendingTask(supabase, patientId, taskId, user.id, "agendado", { result_appointment_id: appt.id });
+  } catch (e) {
+    await supabase.from("appointments").delete().eq("id", appt.id);
+    fail(`${pendBase(patientId)}/${taskId}`, (e as Error).message);
+  }
+  // O push do novo compromisso sai do trigger appointments_push_new (0005).
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`/p/${patientId}/agenda/${appt.id}`);
+}
+
+export async function reopenPending(patientId: string, taskId: string) {
+  const { supabase, full } = await requireMember(patientId);
+  const back = `${pendBase(patientId)}/${taskId}`;
+  if (!full) fail(back, "Sem permissão.");
+  const { error } = await supabase.from("pending_tasks").update({ status: "aberta", resolution_note: null }).eq("id", taskId).eq("patient_id", patientId);
+  if (error) fail(back, error.message);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(back);
+}
+
+export async function deletePending(patientId: string, taskId: string) {
+  const { supabase } = await requireMember(patientId);
+  const { data, error } = await supabase.from("pending_tasks").delete().eq("id", taskId).eq("patient_id", patientId).select("id");
+  if (error || !data?.length) fail(`${pendBase(patientId)}/${taskId}`, "Só quem criou ou o administrador pode apagar.");
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(pendBase(patientId));
+}
+
+/* ------------------------------ Notificações ------------------------------ */
+
+export async function markNotificationsRead(patientId: string, ids?: string[]) {
+  const { supabase, user } = await requireMember(patientId);
+  let q = supabase.from("notifications").update({ read_at: new Date().toISOString() }).eq("user_id", user.id).eq("patient_id", patientId).is("read_at", null);
+  if (ids?.length) q = q.in("id", ids.slice(0, 200));
+  await q;
+}
+
+export async function clearReadNotifications(patientId: string) {
+  const { supabase, user } = await requireMember(patientId);
+  await supabase.from("notifications").delete().eq("user_id", user.id).eq("patient_id", patientId).not("read_at", "is", null);
+  revalidatePath(`/p/${patientId}/notificacoes`);
+}
+
+/** Liga/desliga avisos de pendências de uma pessoa (o administrador para qualquer um; cada um para si). */
+export async function setNotifyPending(patientId: string, userId: string, on: boolean) {
+  const { supabase } = await requireMember(patientId);
+  const back = `/p/${patientId}/familia`;
+  const { error } = await supabase.rpc("set_member_notify_pending", { p_patient: patientId, p_user: userId, p_on: on });
+  if (error) fail(back, error.message.includes("set_member_notify_pending") ? "Rode a migração 0011_pendencias_notificacoes.sql no Supabase." : error.message);
+  revalidatePath(back);
+  redirect(back);
 }

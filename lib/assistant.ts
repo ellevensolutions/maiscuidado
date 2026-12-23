@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { CATEGORY_LABEL, KIND_LABEL, ROLE_LABEL, STATUS_LABEL, personName } from "./labels";
 import { ageFrom, APP_TZ, formatDateTime, formatPlainDate, formatDate } from "./dates";
 import { dosesForDay, scheduleLabel, type DoseLog, type Medication } from "./meds";
+import { PENDING_INFO, draftSummary, openForLabel, type PendingTask } from "./pending";
 import type { AppointmentKind, AppointmentStatus, DocumentCategory, MemberRole, Patient, ProfileLite } from "./types";
 
 const MAX_CONTEXT_CHARS = 120_000;
@@ -19,7 +20,7 @@ export async function buildRecordContext(supabase: SupabaseClient, patientId: st
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: APP_TZ }).format(new Date());
   const dayStart = new Date(`${today}T00:00:00-03:00`).toISOString();
   const dayEnd = new Date(new Date(dayStart).getTime() + 24 * 3600_000).toISOString();
-  const [patientQ, apptQ, entriesQ, docsQ, recQ, membersQ, medsQ, dosesQ, journalQ, contactsQ] = await Promise.all([
+  const [patientQ, apptQ, entriesQ, docsQ, recQ, membersQ, medsQ, dosesQ, journalQ, contactsQ, pendQ] = await Promise.all([
     supabase.from("patients").select("*").eq("id", patientId).single<Patient>(),
     supabase
       .from("appointments")
@@ -66,7 +67,16 @@ export async function buildRecordContext(supabase: SupabaseClient, patientId: st
       .order("occurred_at", { ascending: false })
       .limit(120),
     supabase.from("care_contacts").select("id, kind, name, specialty, phone, whatsapp, email, address, website, notes").eq("patient_id", patientId).order("name"),
+    // Cuidador não vê pendências (RLS devolve vazio)
+    supabase
+      .from("pending_tasks")
+      .select("id, kind, title, details, specialty, requested_by, med_draft, medication_id, due_date, status, assigned_to, created_at")
+      .eq("patient_id", patientId)
+      .eq("status", "aberta")
+      .order("created_at")
+      .limit(100),
   ]);
+  const pendings = (pendQ.data ?? []) as unknown as Pick<PendingTask, "id" | "kind" | "title" | "details" | "specialty" | "requested_by" | "med_draft" | "medication_id" | "due_date" | "status" | "assigned_to" | "created_at">[];
   const meds = (medsQ.data ?? []) as Medication[];
   const doseLogs = (dosesQ.data ?? []) as unknown as DoseLog[];
 
@@ -140,6 +150,11 @@ Observações importantes: ${clean(p.emergency_notes) || "—"}`,
         .join("\n") || "Nenhum contato cadastrado."
     }`,
     `## Pessoas com acesso\n${members.map((m) => `• ${personName(m.profiles)} — ${ROLE_LABEL[m.role]}${m.relationship ? ` (${m.relationship})` : ""} [id: ${m.user_id}]`).join("\n") || "—"}`,
+    `## Pendências em aberto (o que falta comprar, agendar ou resolver)\n${
+      pendings
+        .map((t) => `• ${PENDING_INFO[t.kind].label}: ${t.title}${t.kind === "comprar_remedio" && draftSummary(t.med_draft) ? ` — posologia: ${draftSummary(t.med_draft)}` : ""}${t.requested_by ? ` — pedido por ${t.requested_by}` : ""}${t.details ? ` — ${clean(t.details)}` : ""} — ${openForLabel(t.created_at)}${t.assigned_to ? ` — ${personName(members.find((m) => m.user_id === t.assigned_to)?.profiles)} está cuidando` : ""} [pendencia_id: ${t.id}]`)
+        .join("\n") || "Nenhuma."
+    }`,
     `## Remédios em uso (cadastro oficial de remédios e horários)\n${meds.filter((m) => m.active).map(medLine).join("\n") || "Nenhum cadastrado."}`,
     `## Doses de hoje\n${todayDoses.join("\n") || "Nenhuma dose com horário hoje."}`,
     `## Diário de saúde — relatos dos últimos 60 dias (do mais recente ao mais antigo)\n${
@@ -165,6 +180,7 @@ Observações importantes: ${clean(p.emergency_notes) || "—"}`,
     appointments: new Map(appts.map((a) => [a.id, { title: a.title, starts_at: a.starts_at, kind: a.kind }])),
     members: new Map(members.map((m) => [m.user_id, personName(m.profiles)])),
     medications: new Map(meds.map((m) => [m.id, m])),
+    pendings: new Map(pendings.map((t) => [t.id, t])),
   };
 }
 

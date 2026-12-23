@@ -28,7 +28,9 @@ const STATUS_TEXT: Record<RecordingView["status"], string> = {
   erro: "Erro",
 };
 
-const POINT_ICON: Record<string, string> = { medicamento: "💊", exame: "🧪", retorno: "📅", alerta: "⚠️", outro: "•" };
+const POINT_ICON: Record<string, string> = { medicamento: "💊", exame: "🧪", encaminhamento: "🩺", retorno: "📅", alerta: "⚠️", outro: "•" };
+/** Itens do áudio que podem virar pendência (comprar / agendar). */
+const PENDABLE: Record<string, string> = { medicamento: "comprar", exame: "agendar", encaminhamento: "agendar", retorno: "agendar" };
 
 const MAX_MB = 50;
 
@@ -55,13 +57,29 @@ function ReviewCard({
   return (
     <form className="space-y-3" onSubmit={() => setPending(true)}>
       {rec.suggested_points && rec.suggested_points.length > 0 && (
-        <ul className="space-y-1 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-          {rec.suggested_points.map((p, i) => (
-            <li key={i}>
-              {POINT_ICON[p.tipo] ?? "•"} {p.texto}
-            </li>
-          ))}
-        </ul>
+        <div className="space-y-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+          <ul className="space-y-1">
+            {rec.suggested_points.map((p, i) =>
+              canEditAppointment && PENDABLE[p.tipo] ? (
+                <li key={i}>
+                  <label className="flex items-start gap-2">
+                    <input type="checkbox" name="pend" value={i} defaultChecked className="mt-0.5 h-5 w-5 shrink-0" />
+                    <span>
+                      {POINT_ICON[p.tipo] ?? "•"} {p.texto}
+                    </span>
+                  </label>
+                </li>
+              ) : (
+                <li key={i}>
+                  {POINT_ICON[p.tipo] ?? "•"} {p.texto}
+                </li>
+              ),
+            )}
+          </ul>
+          {canEditAppointment && rec.suggested_points.some((p) => PENDABLE[p.tipo]) && (
+            <p className="text-xs text-amber-800">Os itens marcados viram pendências (comprar ou agendar) ao salvar, e a família é avisada.</p>
+          )}
+        </div>
       )}
       <label className="block">
         <span className="label">O que foi dito (revise antes de salvar)</span>
