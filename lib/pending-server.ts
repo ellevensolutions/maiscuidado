@@ -5,7 +5,7 @@ import { sendPushToUsers } from "./push";
 import { PENDING_INFO, RESOLUTION_LABEL, cleanDraft, draftSummary, isPendingKind, type MedDraft, type PendingKind, type PendingResolution, type PendingSource, type PendingTask } from "./pending";
 
 export const PENDING_SELECT =
-  "id, patient_id, kind, title, details, specialty, requested_by, source, source_appointment_id, source_document_id, med_draft, medication_id, due_date, status, assigned_to, assigned_at, resolution, resolution_note, result_appointment_id, resolved_by, resolved_at, last_reminded_on, created_by, created_at";
+  "id, patient_id, kind, title, details, specialty, requested_by, source, source_appointment_id, source_document_id, med_draft, medication_id, due_date, status, assigned_to, assigned_at, resolution, resolution_note, result_appointment_id, resolved_by, resolved_at, last_reminded_on, muted_at, muted_by, created_by, created_at";
 
 type MemberPref = { user_id: string; role: string; notify_pending?: boolean | null };
 

@@ -45,6 +45,8 @@ export type PendingTask = {
   resolved_by: string | null;
   resolved_at: string | null;
   last_reminded_on: string | null;
+  muted_at?: string | null;
+  muted_by?: string | null;
   created_by: string | null;
   created_at: string;
 };

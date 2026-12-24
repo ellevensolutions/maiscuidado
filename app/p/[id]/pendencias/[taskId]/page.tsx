@@ -8,11 +8,13 @@ import { formatDate, formatDateTime } from "@/lib/dates";
 import { PENDING_INFO, RESOLUTION_LABEL, draftSummary, isEscalated, openForLabel, type PendingTask } from "@/lib/pending";
 import { PENDING_SELECT } from "@/lib/pending-server";
 import { memberNames } from "@/lib/pending-names";
-import { assumePending, deletePending, reopenPending, resolvePendingSimple } from "../../actions";
+import { assumePending, deletePending, mutePending, reopenPending, resolvePendingSimple } from "../../actions";
 
 const OK: Record<string, string> = {
   criada: "Pendência criada. A família foi avisada e recebe um lembrete todo dia às 9h até alguém resolver.",
   resolvida: "Pronto! A família foi avisada.",
+  silenciada: "Lembretes silenciados. A pendência continua aberta na lista, mas não gera mais notificações.",
+  reativada: "Lembretes reativados: volta a aparecer no aviso diário das 9h.",
 };
 
 export default async function PendenciaPage({
@@ -35,7 +37,8 @@ export default async function PendenciaPage({
   const t = data as unknown as PendingTask;
   const info = PENDING_INFO[t.kind];
   const open = t.status === "aberta";
-  const esc = open && isEscalated(t);
+  const muted = open && Boolean(t.muted_at);
+  const esc = open && !muted && isEscalated(t);
 
   const [{ data: srcAppt }, { data: srcDoc }, { data: med }] = await Promise.all([
     t.source_appointment_id ? supabase.from("appointments").select("id, title, starts_at").eq("id", t.source_appointment_id).maybeSingle() : Promise.resolve({ data: null }),
@@ -60,7 +63,7 @@ export default async function PendenciaPage({
             <div className="flex-1">
               <h2 className="text-xl font-bold">{t.title}</h2>
               <p className="text-sm text-stone-500">
-                {open ? `${openForLabel(t.created_at)}${esc ? " ⚠️" : ""}` : `${t.resolution ? RESOLUTION_LABEL[t.resolution] : "Resolvida"}${t.resolved_at ? ` em ${formatDateTime(t.resolved_at)}` : ""}${t.resolved_by && names.get(t.resolved_by) ? ` por ${names.get(t.resolved_by)}` : ""}`}
+                {open ? `${openForLabel(t.created_at)}${esc ? " ⚠️" : ""}${muted ? " · 🔕 silenciada" : ""}` : `${t.resolution ? RESOLUTION_LABEL[t.resolution] : "Resolvida"}${t.resolved_at ? ` em ${formatDateTime(t.resolved_at)}` : ""}${t.resolved_by && names.get(t.resolved_by) ? ` por ${names.get(t.resolved_by)}` : ""}`}
               </p>
             </div>
           </div>
@@ -169,6 +172,15 @@ export default async function PendenciaPage({
                 <input name="note" className="input" placeholder="Observação (opcional)" />
                 <SubmitButton className="btn-primary w-full py-4 text-lg">✅ Feito</SubmitButton>
               </form>
+            )}
+
+            <form action={mutePending.bind(null, id, t.id, !muted)}>
+              <SubmitButton className="btn-secondary w-full">{muted ? "🔔 Voltar a lembrar" : "🔕 Silenciar lembretes"}</SubmitButton>
+            </form>
+            {muted && (
+              <p className="-mt-1 text-center text-xs text-stone-500">
+                Silenciada{t.muted_by && names.get(t.muted_by) ? ` por ${names.get(t.muted_by)}` : ""} em {formatDateTime(t.muted_at!)}. Continua aberta, sem notificações.
+              </p>
             )}
 
             <details className="card">

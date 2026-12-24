@@ -5,7 +5,8 @@ import { formatDate } from "@/lib/dates";
 /** Cartão de uma pendência na lista. */
 export function PendingCard({ t, names }: { t: PendingTask; names: Map<string, string> }) {
   const info = PENDING_INFO[t.kind];
-  const esc = t.status === "aberta" && isEscalated(t);
+  const muted = t.status === "aberta" && Boolean(t.muted_at);
+  const esc = t.status === "aberta" && !muted && isEscalated(t);
   const open = t.status === "aberta";
   return (
     <Link
@@ -22,6 +23,7 @@ export function PendingCard({ t, names }: { t: PendingTask; names: Map<string, s
             <>
               {info.label} · {openForLabel(t.created_at)}
               {esc ? " ⚠️" : ""}
+              {muted ? " · 🔕 silenciada" : ""}
               {t.requested_by ? ` · pedido por ${t.requested_by}` : ""}
             </>
           ) : (

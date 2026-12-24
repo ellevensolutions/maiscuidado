@@ -11,7 +11,7 @@ type Row = Pick<PendingTask, "id" | "patient_id" | "kind" | "title" | "created_a
 /**
  * Lembrete diário das pendências em aberto (pg_cron às 09:00 de Brasília).
  * Um aviso por paciente para cada pessoa da família, com a lista do que falta.
- * Não repete no mesmo dia (last_reminded_on). Pendências criadas há menos de
+ * Pendências silenciadas ficam de fora. Não repete no mesmo dia (last_reminded_on). Pendências criadas há menos de
  * 2 horas ficam para o dia seguinte (já receberam o aviso de criação).
  * Autorização: Authorization: Bearer <CRON_SECRET>
  */
@@ -25,6 +25,7 @@ export async function GET(request: Request) {
     .from("pending_tasks")
     .select("id, patient_id, kind, title, created_at, due_date, last_reminded_on, patients(full_name)")
     .eq("status", "aberta")
+    .is("muted_at", null)
     .or(`last_reminded_on.is.null,last_reminded_on.lt.${today}`)
     .lt("created_at", new Date(Date.now() - 2 * 3600_000).toISOString())
     .order("created_at")
@@ -46,6 +47,7 @@ export async function GET(request: Request) {
       .update({ last_reminded_on: today })
       .in("id", tasks.map((t) => t.id))
       .eq("status", "aberta")
+      .is("muted_at", null)
       .or(`last_reminded_on.is.null,last_reminded_on.lt.${today}`)
       .select("id");
     const ids = new Set((marked ?? []).map((m) => m.id as string));
