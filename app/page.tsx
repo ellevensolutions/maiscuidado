@@ -8,8 +8,8 @@ import type { MemberRole } from "@/lib/types";
 
 type Row = { role: MemberRole; patients: { id: string; full_name: string; birth_date: string | null } | null };
 
-export default async function Home({ searchParams }: { searchParams: Promise<{ erro?: string }> }) {
-  const { erro } = await searchParams;
+export default async function Home({ searchParams }: { searchParams: Promise<{ erro?: string; ok?: string }> }) {
+  const { erro, ok } = await searchParams;
   const { supabase, user } = await requireUser();
   const { data } = await supabase
     .from("patient_members")
@@ -30,6 +30,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
       />
       <Main>
         <h2 className="text-xl font-bold">Quem você acompanha</h2>
+        {ok && <p className="rounded-xl bg-green-50 p-3 text-sm text-green-800">✅ {ok}</p>}
         {rows.length > 0 ? (
           <ul className="space-y-3">
             {rows.map(({ role, patients: p }) => {

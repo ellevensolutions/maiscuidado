@@ -2,6 +2,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireMember } from "@/lib/access";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { fromLocalInput } from "@/lib/dates";
 import { notifyAppointmentChange } from "@/lib/notify";
 import { cleanIntensity, cleanList, cleanMood } from "@/lib/journal";
@@ -44,6 +45,66 @@ export async function updatePatient(patientId: string, fd: FormData) {
   if (error) fail(`/p/${patientId}/ficha`, error.message);
   revalidatePath(`/p/${patientId}`, "layout");
   redirect(`/p/${patientId}`);
+}
+
+/** Primeiro nome sem acento e em minúsculas, para conferir a confirmação. */
+const normName = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+
+/** Lista (recursivo) os arquivos guardados na pasta do paciente no Storage. */
+async function listPatientFiles(prefix: string, depth = 0): Promise<string[]> {
+  if (depth > 3) return [];
+  const admin = createAdminClient();
+  const out: string[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await admin.storage.from("documents").list(prefix, { limit: 1000, offset });
+    if (error || !data?.length) break;
+    for (const o of data) {
+      const path = `${prefix}/${o.name}`;
+      if (o.id) out.push(path);
+      else out.push(...(await listPatientFiles(path, depth + 1))); // pasta
+    }
+    if (data.length < 1000) break;
+  }
+  return out;
+}
+
+/**
+ * Exclui o prontuário inteiro (só o administrador): apaga os arquivos do Storage e
+ * o registro do paciente; agenda, remédios, documentos, diário, pendências,
+ * notificações e acessos da família vão junto (ON DELETE CASCADE).
+ */
+export async function deletePatient(patientId: string, fd: FormData) {
+  const { supabase, owner } = await requireMember(patientId);
+  const back = `/p/${patientId}/ficha`;
+  if (!owner) fail(back, "Somente o administrador pode excluir o prontuário.");
+  const { data: p } = await supabase.from("patients").select("full_name").eq("id", patientId).single();
+  if (!p) fail("/", "Prontuário não encontrado.");
+  const first = p.full_name.trim().split(/\s+/)[0];
+  if (normName(str(fd, "confirm") ?? "") !== normName(first)) fail(`${back}#excluir`, `Para confirmar, digite o nome "${first}".`);
+
+  // 1) Arquivos: os registrados (documentos e gravações) e os que sobraram de envios interrompidos
+  const [{ data: docs }, { data: recs }] = await Promise.all([
+    supabase.from("documents").select("storage_path").eq("patient_id", patientId),
+    supabase.from("recordings").select("storage_path").eq("patient_id", patientId),
+  ]);
+  let paths = [...(docs ?? []), ...(recs ?? [])].map((r) => r.storage_path as string).filter(Boolean);
+  try {
+    paths = [...new Set([...paths, ...(await listPatientFiles(patientId))])];
+  } catch (e) {
+    console.error("deletePatient list", (e as Error).message);
+  }
+  const admin = createAdminClient();
+  for (let i = 0; i < paths.length; i += 100) {
+    const { error } = await admin.storage.from("documents").remove(paths.slice(i, i + 100));
+    if (error) fail(`${back}#excluir`, "Não foi possível apagar os arquivos. Nada foi excluído; tente de novo.");
+  }
+
+  // 2) Registro (o RLS só deixa o administrador)
+  const { data: gone, error } = await supabase.from("patients").delete().eq("id", patientId).select("id");
+  if (error || !gone?.length) fail(`${back}#excluir`, error?.message ?? "Não foi possível excluir o prontuário.");
+
+  revalidatePath("/", "layout");
+  redirect(`/?ok=${encodeURIComponent(`Prontuário de ${p.full_name} excluído.`)}`);
 }
 
 /* --------------------------------- Agenda --------------------------------- */

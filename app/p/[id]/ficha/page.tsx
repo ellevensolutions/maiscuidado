@@ -1,13 +1,13 @@
 import { redirect } from "next/navigation";
 import { requireMember } from "@/lib/access";
 import { ErrorBox, Field, Main, TopBar } from "@/components/ui";
-import { updatePatient } from "../actions";
+import { deletePatient, updatePatient } from "../actions";
 import type { Patient } from "@/lib/types";
 
 export default async function FichaPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ erro?: string }> }) {
   const { id } = await params;
   const { erro } = await searchParams;
-  const { supabase, full } = await requireMember(id);
+  const { supabase, full, owner } = await requireMember(id);
   if (!full) redirect(`/p/${id}`);
   const { data: p } = await supabase.from("patients").select("*").eq("id", id).single<Patient>();
   if (!p) redirect("/");
@@ -49,6 +49,22 @@ export default async function FichaPage({ params, searchParams }: { params: Prom
           {area("emergency_notes", "Observações importantes", "Contatos de emergência, cuidados especiais...")}
           <button className="btn-primary w-full">Salvar ficha</button>
         </form>
+
+        {owner && (
+          <details id="excluir" className="card border-red-200" open={Boolean(erro?.includes("confirmar") || erro?.includes("arquivos"))}>
+            <summary className="cursor-pointer font-semibold text-red-700">🗑 Excluir prontuário</summary>
+            <form action={deletePatient.bind(null, id)} className="mt-3 space-y-3">
+              <p className="text-sm text-stone-700">
+                Apaga para sempre a ficha de <b>{p.full_name}</b> e tudo que está nela: agenda, remédios, documentos e gravações, diário, contatos, pendências e
+                notificações. Todas as pessoas da família perdem o acesso. <b>Não dá para desfazer.</b>
+              </p>
+              <Field label={`Para confirmar, digite o nome "${p.full_name.trim().split(/\s+/)[0]}"`}>
+                <input name="confirm" className="input" autoComplete="off" autoCapitalize="words" required />
+              </Field>
+              <button className="w-full rounded-2xl bg-red-600 px-4 py-3 font-semibold text-white active:bg-red-700">Excluir prontuário para sempre</button>
+            </form>
+          </details>
+        )}
       </Main>
     </>
   );
