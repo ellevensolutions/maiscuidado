@@ -726,6 +726,22 @@ export async function resolveSchedule(patientId: string, taskId: string, fd: For
   redirect(`/p/${patientId}/agenda/${appt.id}`);
 }
 
+/** Silencia (ou reativa) os lembretes de uma pendência que continua aberta. */
+export async function mutePending(patientId: string, taskId: string, mute: boolean) {
+  const { supabase, user, full } = await requireMember(patientId);
+  const back = `${pendBase(patientId)}/${taskId}`;
+  if (!full) fail(back, "Sem permissão.");
+  const { error } = await supabase
+    .from("pending_tasks")
+    .update(mute ? { muted_at: new Date().toISOString(), muted_by: user.id } : { muted_at: null, muted_by: null })
+    .eq("id", taskId)
+    .eq("patient_id", patientId)
+    .eq("status", "aberta");
+  if (error) fail(back, error.message.includes("muted_at") ? "Rode a migração 0014_silenciar_pendencia.sql no Supabase." : error.message);
+  revalidatePath(`/p/${patientId}`, "layout");
+  redirect(`${back}?ok=${mute ? "silenciada" : "reativada"}`);
+}
+
 export async function reopenPending(patientId: string, taskId: string) {
   const { supabase, full } = await requireMember(patientId);
   const back = `${pendBase(patientId)}/${taskId}`;
