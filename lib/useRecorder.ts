@@ -24,44 +24,21 @@ export function formatClock(sec: number) {
 }
 
 /*
- * Microfone compartilhado.
- * No iPhone, apps da tela de início não guardam a permissão do microfone entre
- * aberturas, e cada novo pedido de microfone pode mostrar o aviso de novo.
- * Por isso o mesmo microfone é reaproveitado enquanto o app está aberto: o aviso
- * aparece no máximo uma vez por abertura. Ele é desligado 2 minutos depois da
- * última gravação ou quando o app vai para o fundo (some a bolinha laranja).
+ * Microfone: desligado assim que a gravação para, é descartada ou enviada.
+ * (Manter o microfone aberto para evitar o aviso de permissão do iPhone fazia o
+ * aparelho mostrar a gravação como ativa — a bolinha laranja e "Parar gravação?".)
  */
-const KEEP_MS = 2 * 60_000;
 let shared: MediaStream | null = null;
-let releaseTimer: ReturnType<typeof setTimeout> | null = null;
-let hiddenHook = false;
 
 function releaseMic() {
-  if (releaseTimer) clearTimeout(releaseTimer);
-  releaseTimer = null;
   shared?.getTracks().forEach((t) => t.stop());
   shared = null;
 }
 
 async function acquireMic() {
-  if (releaseTimer) clearTimeout(releaseTimer);
-  releaseTimer = null;
-  if (shared && shared.getAudioTracks().some((t) => t.readyState === "live")) {
-    shared.getAudioTracks().forEach((t) => (t.enabled = true));
-    return shared;
-  }
+  releaseMic();
   shared = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-  if (!hiddenHook && typeof document !== "undefined") {
-    hiddenHook = true;
-    document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && releaseMic());
-  }
   return shared;
-}
-
-function releaseMicLater() {
-  if (releaseTimer) clearTimeout(releaseTimer);
-  shared?.getAudioTracks().forEach((t) => (t.enabled = false));
-  releaseTimer = setTimeout(releaseMic, KEEP_MS);
 }
 
 /**
@@ -82,7 +59,8 @@ export function useRecorder() {
   const cleanup = useCallback(() => {
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
-    if (streamRef.current) releaseMicLater();
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    if (streamRef.current === shared) releaseMic();
     streamRef.current = null;
     wakeLock.current?.release().catch(() => {});
     wakeLock.current = null;
@@ -106,6 +84,7 @@ export function useRecorder() {
       chunks.current = mine;
       rec.ondataavailable = (e) => e.data.size && mine.push(e.data);
       rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
         if (dropped.current.has(rec)) return; // cancelada ou recomeçada
         setBlob(new Blob(mine, { type: rec.mimeType || mimeType || "audio/mp4" }));
         if (recRef.current === rec) cleanup();
