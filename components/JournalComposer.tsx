@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { formatClock, useRecorder } from "@/lib/useRecorder";
+import { RecordingBar } from "./RecordingBar";
+import { useRecorder } from "@/lib/useRecorder";
 import { INTENSITIES, MOODS, SYMPTOM_SUGGESTIONS, type Intensity } from "@/lib/journal";
 
 type Organized = { body: string; mood: number | null; symptoms: string[]; intensity: Intensity | null; meds_taken: string[] };
@@ -96,13 +97,8 @@ export function JournalComposer({
         <div className="font-semibold">Como você está? Conte com suas palavras.</div>
         {rec.recording ? (
           <div className="space-y-2">
-            <button type="button" onClick={rec.stop} className="btn-primary w-full gap-2 py-4 text-lg">
-              ⏹️ Parar e usar · {formatClock(rec.seconds)}
-            </button>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={rec.cancel} className="btn-secondary py-2">✕ Cancelar</button>
-              <button type="button" onClick={() => rec.restart()} className="btn-secondary py-2">↺ Recomeçar</button>
-            </div>
+            <p className="text-sm text-stone-600">Fale com calma. Quando terminar, toque no botão verde ➤.</p>
+            <RecordingBar seconds={rec.seconds} onCancel={rec.cancel} onRestart={() => rec.restart()} onSend={rec.stop} sendLabel="Usar o relato" />
           </div>
         ) : (
           <button type="button" onClick={() => rec.start()} disabled={!!busy} className="btn-primary w-full gap-2 py-4 text-lg">

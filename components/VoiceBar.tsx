@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { formatClock, useRecorder } from "@/lib/useRecorder";
+import { useRecorder } from "@/lib/useRecorder";
+import { RecordingBar } from "./RecordingBar";
 
 /** Evento que o chat do assistente escuta quando a pergunta veio da barra estando na própria tela do chat. */
 export const ASK_EVENT = "mc-ask";
@@ -68,21 +69,9 @@ export function VoiceBar({ patientId, simple }: { patientId: string; simple?: bo
         {open && (
           <div className="mx-auto max-w-3xl space-y-3 px-4 pt-4" role="dialog" aria-label="Falar com o assistente">
             {phase === "listening" && (
-              <>
-                <div className="flex items-center justify-center gap-3 text-xl font-bold text-red-600">
-                  <span className="inline-block h-4 w-4 animate-pulse rounded-full bg-red-600" />
-                  Ouvindo… <span className="tabular-nums">{formatClock(rec.seconds)}</span>
-                </div>
-                <p className="text-center text-sm text-stone-500">Fale sua pergunta ou o que quer fazer. Quando terminar, toque em Enviar, logo abaixo.</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => (rec.cancel(), setPhase("idle"))} className="btn-secondary flex-col gap-0.5 py-3 text-sm">
-                    <span className="text-xl">✕</span>Cancelar
-                  </button>
-                  <button type="button" onClick={() => rec.restart()} className="btn-secondary flex-col gap-0.5 py-3 text-sm">
-                    <span className="text-xl">↺</span>Recomeçar
-                  </button>
-                </div>
-              </>
+              <p className="text-center text-base text-stone-600">
+                🎙️ Fale sua pergunta ou o que quer fazer. Quando terminar, toque no botão verde <span className="font-semibold text-brand-700">➤</span>.
+              </p>
             )}
             {phase === "understanding" && <p className="py-4 text-center text-lg font-semibold text-brand-700">Entendendo o que você falou…</p>}
             {phase === "error" && (
@@ -96,20 +85,26 @@ export function VoiceBar({ patientId, simple }: { patientId: string; simple?: bo
             )}
           </div>
         )}
+        {rec.recording ? (
+          <div className="mx-auto max-w-3xl px-3 py-2">
+            <RecordingBar seconds={rec.seconds} onCancel={() => (rec.cancel(), setPhase("idle"))} onRestart={() => rec.restart()} onSend={rec.stop} />
+          </div>
+        ) : (
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 py-2">
           <Link href={base} aria-label="Início" className={`btn-secondary h-14 w-14 shrink-0 p-0 text-2xl ${path === base ? "border-brand-500" : ""}`}>
             🏠
           </Link>
           <button
             type="button"
-            onClick={() => (rec.recording ? rec.stop() : rec.start())}
+            onClick={() => rec.start()}
             disabled={phase === "understanding"}
-            className={`flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl text-lg font-bold text-white shadow ${rec.recording ? "bg-red-600" : "bg-brand-600"} disabled:opacity-70`}
+            className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-brand-600 text-lg font-bold text-white shadow disabled:opacity-70"
           >
-            <span className="text-2xl">{rec.recording ? "⏹" : "🎙️"}</span>
-            {rec.recording ? "Enviar" : simple ? "Falar" : "Falar com o assistente"}
+            <span className="text-2xl">🎙️</span>
+            {simple ? "Falar" : "Falar com o assistente"}
           </button>
         </div>
+        )}
       </div>
     </>
   );

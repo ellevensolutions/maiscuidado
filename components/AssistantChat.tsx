@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { formatClock, useRecorder } from "@/lib/useRecorder";
+import { useRecorder } from "@/lib/useRecorder";
+import { RecordingBar } from "./RecordingBar";
 import { ASK_EVENT } from "@/components/VoiceBar";
 
 type Preview = { title: string; lines: string[] };
@@ -487,20 +488,7 @@ export function AssistantChat({
           </div>
         )}
         {rec.recording ? (
-          <div className="flex items-center gap-3 p-1">
-            <span className="flex flex-1 items-center gap-2 font-semibold tabular-nums text-red-600">
-              <span className="inline-block h-3 w-3 animate-pulse rounded-full bg-red-600" /> Ouvindo… {formatClock(rec.seconds)}
-            </span>
-            <button type="button" className="btn-secondary px-3 py-2" onClick={rec.cancel} aria-label="Cancelar">
-              ✕
-            </button>
-            <button type="button" className="btn-secondary px-3 py-2" onClick={() => rec.restart()} aria-label="Recomeçar">
-              ↺
-            </button>
-            <button type="button" className="btn-primary px-4 py-2" onClick={rec.stop}>
-              ⏹ Enviar
-            </button>
-          </div>
+          <RecordingBar seconds={rec.seconds} onCancel={rec.cancel} onRestart={() => rec.restart()} onSend={rec.stop} />
         ) : (
           <form
             className="flex items-end gap-2"
